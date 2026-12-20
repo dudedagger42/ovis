@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { readStatusline, type StatuslinePayload } from "../../agents/claude/statusline.ts";
 import type { UsageCredits, UsageWindow } from "../../../../packages/protocol/protocol.ts";
 import { gjcRecorded } from "./usage-recorded-gjc.ts";
@@ -16,6 +17,34 @@ export function claudeAccount(path: string): Account | null {
   const oauth = record(record(parseJson(readText(path)))["oauthAccount"]);
   const id = text(oauth["accountUuid"]);
   return id ? { id, label: text(oauth["emailAddress"]) } : null;
+}
+
+const signedInKeys = new Map<string, { stamp: string; key: string | null }>();
+
+/** The usage-report key (`claude:<accountUuid>`, as `accountKey` makes it) one `.claude.json` names; read again only when its size or time changes. */
+function signedInKey(config: string): string | null {
+  let stamp: string;
+  try { const stat = statSync(config); stamp = `${stat.mtimeMs}:${stat.size}`; } catch { signedInKeys.delete(config); return null; }
+  const known = signedInKeys.get(config);
+  if (known?.stamp === stamp) return known.key;
+  const account = claudeAccount(config);
+  const key = account ? `claude:${account.id}` : null;
+  signedInKeys.set(config, { stamp, key });
+  return key;
+}
+
+/**
+ * The usage-report key of the account a Claude Code config directory is signed in as: the default `~/.claude` keeps
+ * its `.claude.json` in the home, any other one in itself. `~/.claude` named by CLAUDE_CONFIG_DIR reads its own, which
+ * a transcript path cannot tell apart from the default: when both name an account and they differ, null. Null when
+ * none is named.
+ */
+export function claudeUsageKey(configDir: string, home: string): string | null {
+  const fold = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  if (fold(configDir) !== fold(join(home, ".claude"))) return signedInKey(join(configDir, ".claude.json"));
+  const implicit = signedInKey(join(home, ".claude.json"));
+  const named = signedInKey(join(configDir, ".claude.json"));
+  return implicit !== null && named !== null && implicit !== named ? null : implicit ?? named;
 }
 
 /**

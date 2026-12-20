@@ -73,6 +73,7 @@ import { POLL_TOOL, REPL_TOOL, replDeliveries, replDispatched, replOutput, virtu
 import { launchedAgents } from "./launched-agents.ts";
 import { agyInterruptedAtRest, readsStartScreen, startScreenMetadata } from "../agents/common/start-screen.ts";
 import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
+import { claudeUsageKey } from "../services/usage/usage-claude.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { codexOutputText } from "../agents/codex/codex-transcript-parser.ts";
 import { writtenSessions, copilotBindings, PANE_READS_MAX, rememberPaneRead, rememberPaneSession, rememberClaudePreviewTarget, rememberCodexPreviewTarget, rememberPaneDevin, noteBinding, rebound, forgets, forgottenSince } from "./transcript-state.ts";
@@ -552,6 +553,9 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
   if (resolved.source === "claude-transcript" && identity !== null) {
     rememberClaudePreviewTarget(paneId, identity, resolved.path, answer);
     answer = withToldMode(answer, toldMode(paneId), identity);
+    // the transcript is <config dir>/projects/<project>/<session>.jsonl: the config dir says which account this Claude is
+    const usageKey = claudeUsageKey(nodePath.dirname(nodePath.dirname(nodePath.dirname(resolved.path))), userHome());
+    if (usageKey !== null && usageKey !== answer.metadata.usage_key) answer = { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
   }
   if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
     const window = readStatuslineContext(userHome(), identity, answer.metadata.model, resolved.path);

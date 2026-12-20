@@ -12,6 +12,7 @@ import { FRESH_MS, MAX_READ_BYTES, UsageHttpError, type Found, type KeychainRead
 import { installStatusline } from "../../agents/claude/statusline-install.ts";
 import { STALE_MS } from "../../agents/claude/statusline.ts";
 import { UsageLoginService } from "./usage-login.ts";
+import { claudeUsageKey } from "./usage-claude.ts";
 
 const NOW = Date.parse("2026-09-29T12:00:00Z");
 const HOUR = 3600_000;
@@ -2706,5 +2707,43 @@ describe("accounts across reads (review fixes)", () => {
       peerSync: { merge: async (report) => { reliableExclusions = null; return report; } },
     });
     expect(corruptMidMerge.status).toBe(503);
+  });
+});
+
+describe("the usage key of a Claude config directory", () => {
+  it("names the account its .claude.json is signed in as: the home's for ~/.claude, the directory's own for any other", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      mkdirSync(join(root, ".claude"));
+      mkdirSync(join(root, ".claude-team2"));
+      writeFileSync(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-home", emailAddress: "h@x" } }));
+      writeFileSync(join(root, ".claude-team2", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-1", emailAddress: "a@x" } }));
+      expect(claudeUsageKey(join(root, ".claude-team2"), root)).toBe("claude:u-1");
+      expect(claudeUsageKey(join(root, ".claude"), root)).toBe("claude:u-home");
+      // CLAUDE_CONFIG_DIR=~/.claude reads ~/.claude/.claude.json: the same account agrees, another one cannot be told apart
+      writeFileSync(join(root, ".claude", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-home" } }));
+      expect(claudeUsageKey(join(root, ".claude"), root)).toBe("claude:u-home");
+      writeFileSync(join(root, ".claude", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-named", emailAddress: "n@x" } }));
+      expect(claudeUsageKey(join(root, ".claude"), root)).toBeNull();
+      // read again once the file changes
+      writeFileSync(join(root, ".claude-team2", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-22", emailAddress: "b@x" } }));
+      expect(claudeUsageKey(join(root, ".claude-team2"), root)).toBe("claude:u-22");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("is null when the file is missing, not JSON, or names no account", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      mkdirSync(join(root, ".claude-x"));
+      expect(claudeUsageKey(join(root, ".claude-x"), root)).toBeNull();
+      writeFileSync(join(root, ".claude-x", ".claude.json"), "{ not json");
+      expect(claudeUsageKey(join(root, ".claude-x"), root)).toBeNull();
+      writeFileSync(join(root, ".claude-x", ".claude.json"), JSON.stringify({ oauthAccount: {} }));
+      expect(claudeUsageKey(join(root, ".claude-x"), root)).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

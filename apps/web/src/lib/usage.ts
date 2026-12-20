@@ -117,10 +117,18 @@ export function composerUsage(
   sort: UsageSort = "manual",
   glance: UsageGlance = "session",
   now: number = Date.now(),
+  usageKey?: string | null,
 ): ShownUsage | undefined {
   const providerId = planForPane(agent, provider);
   if (providerId === null) return undefined;
-  return visibleUsageAccounts(providers, order, hidden, sort, glance, now).accounts.find((usage) => usage.id === providerId);
+  const accounts = visibleUsageAccounts(providers, order, hidden, sort, glance, now).accounts.filter((usage) => usage.id === providerId);
+  if (usageKey) {
+    // the account the pane signs in as, also as a merged entry that took another source's key; never another account
+    const own = providers.find((usage) => usage.key === usageKey);
+    return accounts.find((usage) => usage.key === usageKey || (own?.same_account !== undefined && usage.same_account === own.same_account));
+  }
+  // Claude's server names the account; with several listed and none named, none is guessed
+  return providerId === "claude" && accounts.length > 1 ? undefined : accounts[0];
 }
 
 export function statusWindows(usage: ProviderUsage): UsageWindow[] {
