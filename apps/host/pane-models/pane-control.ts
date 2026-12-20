@@ -14,6 +14,7 @@
  * `admitted`): it waits out another connection's typing lease, checks its binding there, and is told to the input
  * ledger once, when its request goes. A change whose binding no longer holds sends nothing and is never typed instead.
  */
+import { ConversationReadPending } from "../agents/common/conversation-shared.ts";
 import { agentDriver } from "../agents/agent-driver.ts";
 import { modelBinding, type LiveControl } from "../agents/agent-model.ts";
 import { agyShown } from "../agents/agy/agy-store.ts";
@@ -27,7 +28,7 @@ import { samePaneSession } from "../../../packages/protocol/live-session.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { offersChange, type PaneModelSelection } from "../../../packages/protocol/pane-model.ts";
 import { agyModelControl, agyModelList } from "./agy-model.ts";
-import { claudeModelControl, claudeModelList } from "./claude-model.ts";
+import { claudeModelControl, claudeModelList, claudeScreenSetting } from "./claude-model.ts";
 import type { TypedModelSources } from "./typed-model.ts";
 import { CHOICE_LOST, ModelChangeFailed, type ModelControl } from "../agents/common/model-control.ts";
 import { omoModelControl } from "./omo-model.ts";
@@ -151,8 +152,17 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
 const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | undefined): Promise<ModelControl | null> => typedTerminalControl(pane, {
   agent: "claude",
   look: async () => {
-    const { metadata, history_id } = await paneConversation(pane.pane_id, undefined, { prompts: 1 });
-    return { model: metadata.model, effort: metadata.reasoning_effort, process: null, conversation: history_id };
+    try {
+      const { metadata, history_id } = await paneConversation(pane.pane_id, undefined, { prompts: 1 });
+      return { model: metadata.model, effort: metadata.reasoning_effort, process: null, conversation: history_id };
+    } catch (error) {
+      // before its first turn Claude has no transcript: its screen (header, result of /effort) is what it reports then
+      if (!(error instanceof ConversationReadPending)) throw error;
+      const listed = await claudeModelList();
+      const screen = listed && claudeScreenSetting((await paneRead({ paneId: pane.pane_id, source: "visible", format: "text" })).text, listed);
+      if (!screen) throw error;
+      return { ...screen, process: null, conversation: null };
+    }
   },
   control: ({ shows, ...sources }) => claudeModelControl({
     ...sources, offered: () => claudeModelList(),

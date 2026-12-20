@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { parseConversationMetadata } from "../panes/conversation-metadata.ts";
 import { ConversationReadPending } from "../agents/common/conversation-shared.ts";
-import { claudeChoices, claudeModelControl, claudeModelList, type ClaudeModelSources } from "./claude-model.ts";
+import { claudeChoices, claudeModelControl, claudeScreenSetting, claudeModelList, type ClaudeModelSources } from "./claude-model.ts";
 import { initializeModels } from "../agents/claude/claude-models.ts";
 import { ModelChangeFailed } from "../agents/common/model-control.ts";
 
@@ -230,4 +230,37 @@ it("offers only the levels every model supports while no model is known, and typ
   expect(typed).toEqual(["/effort high"]);
   // never confirmed: the pick says so
   expect(await none.change({ effort: "high" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
+});
+
+const SCREEN = (effort: string, set = "") => [
+  " ▐▛███▛█   Claude Code v2.1.353",
+  `▝▜██████▀  Opus 5.5 with ${effort} effort · Claude Team`,
+  ...set ? ["❯ /effort high", `  ⎿  Set effort level to ${set} (saved as your default for new sessions): Comprehensive implementation with e…`] : [],
+  "❯",
+].join("\n");
+
+it("reads the model and effort off Claude's screen before its first turn, the last /effort result winning over the header", () => {
+  expect(claudeScreenSetting(SCREEN("medium"), LISTED)).toEqual({ model: "claude-opus-5-5", effort: "medium" });
+  expect(claudeScreenSetting(SCREEN("medium", "high"), LISTED)).toEqual({ model: "claude-opus-5-5", effort: "high" });
+  expect(claudeScreenSetting(SCREEN("high"), LISTED)).toEqual({ model: "claude-opus-5-5", effort: "high" });
+  expect(claudeScreenSetting("no header here\n❯", LISTED)).toBeNull();
+});
+
+it("confirms an effort pick from the screen where there is no transcript: not from what stood before it", async () => {
+  let screen = SCREEN("medium");
+  const typed: string[] = [];
+  const control = claudeModelControl({
+    offered: async () => LISTED, confirmMs: 1_000,
+    reported: async () => claudeScreenSetting(screen, LISTED)!,
+    type: async (text) => { typed.push(text); screen = SCREEN("medium", "high"); return null; },
+  });
+  expect((await control.read())?.current).toEqual({ model: "claude-opus-5-5", effort: "medium" });
+  await control.change({ effort: "high" });
+  expect([typed, (await control.read())?.current]).toEqual([["/effort high"], { model: "claude-opus-5-5", effort: "high" }]);
+  // a result line already standing is the pick's before-state: nothing is typed again
+  await control.change({ effort: "high" });
+  expect(typed).toEqual(["/effort high"]);
+  // a pick the screen never shows is not confirmed
+  const stale = claudeModelControl({ offered: async () => LISTED, confirmMs: 0, reported: async () => claudeScreenSetting(SCREEN("medium"), LISTED)!, type: async () => null });
+  expect(await stale.change({ effort: "low" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
 });
