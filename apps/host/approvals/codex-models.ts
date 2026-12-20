@@ -15,7 +15,7 @@ const isObject = (value: unknown): value is Json => typeof value === "object" &&
 const text = (value: unknown): string | null => typeof value === "string" && value.trim() !== "" ? value : null;
 
 /** One page of `model/list`: its models and the cursor of the next page, or null for an answer of another shape. */
-function modelPage(result: unknown): { models: CodexModel[]; next: string | null } | null {
+export function modelPage(result: unknown): { models: CodexModel[]; next: string | null } | null {
   if (!isObject(result) || !Array.isArray(result["data"])) return null;
   const models = result["data"].flatMap((entry): CodexModel[] => {
     if (!isObject(entry) || entry["hidden"] === true) return [];

@@ -199,7 +199,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
      */
     freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean): Promise<void> {
       const authorize = () => { if (!mayType()) throw new HerdrError("taken_over", "A person took this session over."); };
-      return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind);
+      return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind, undefined, kind === "codex" ? "submit" : undefined);
     },
     hookContextChanged(paneId: string, context: PaneContext | null): void {
       contextChanged(paneId, context);
@@ -225,6 +225,11 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
           const ansi = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
           return promptBoxHintOnly(screen, ansi, ">");
         } catch { return false; }
+      }
+      // Codex's own lists hold its input (codexOwnScreenOpen); a draft typed in its box is refused by freeAgentInput
+      if (agent === "codex") {
+        // freeAgentInput refuses a typed draft and an open list, so a runtime move's /quit never joins a person's draft
+        try { await freeAgentInput(paneId, "codex", undefined, "submit"); return true; } catch { return false; }
       }
       if (agent !== "claude") return null;
       try { return claudeInputEmpty(...await claudeBoxReads(paneId)); } catch { return false; }

@@ -17,6 +17,8 @@ export interface ModelHost {
   pi(paneId: string, front: () => Promise<PiForegroundBridge | null>, changeMs: number | undefined, mayWrite: MayWrite): ModelControl;
   claude(): Promise<ModelControl | null>;
   agy(): Promise<ModelControl | null>;
+  /** a Codex no server of Ovis's serves: its `/model`, typed and answered in its lists (pane-models/codex-model.ts) */
+  codex(): Promise<ModelControl | null>;
 }
 
 /**
@@ -62,10 +64,11 @@ const socketFile = (path: string): string | null => {
  * A Codex on the server Ovis started for it, bound to Ovis's connection to that server and the thread the pane shows
  * now: a launch that took the pane's place since, even one resuming the same thread, is another connection.
  */
-export function codexModel(pane: HerdrPane, host: ModelHost): ModelControl | null {
+export function codexModel(pane: HerdrPane, host: ModelHost): ModelControl | null | Promise<ModelControl | null> {
   const connection = servedConnection(pane.pane_id);
   const threadId = connection?.status()?.threadId;
-  if (connection === null || threadId === undefined || codexDisagrees(pane, threadId)) return null;
+  if (connection === null) return host.codex();
+  if (threadId === undefined || codexDisagrees(pane, threadId)) return null;
   const launch = launches.get(connection) ?? crypto.randomUUID();
   launches.set(connection, launch);
   const connected = () => !connection.closed && servedConnection(pane.pane_id) === connection

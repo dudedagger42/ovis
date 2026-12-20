@@ -7,7 +7,8 @@
  * (approvals/codex.ts: `thread/settings/update`, read back with `thread/read`), else an OmO or pi terminal's control
  * socket (omo-model.ts), else a plain pi's web UI extension (pi-model.ts). Claude Code and Antigravity have neither:
  * each takes its own `/model` typed safely into the pane when herdr-core runs locally (type-command.ts), confirmed
- * from what it reports back (claude-model.ts: its transcript; agy-model.ts: its status row). Any other TUI has none.
+ * from what it reports back (claude-model.ts: its transcript; agy-model.ts: its status row). So does a Codex no server of
+ * Ovis's serves (codex-model.ts: its `/model` lists, answered with keys, confirmed from its status line). Any other TUI has none.
  *
  * A live control is bound to what it was resolved for (Binding): the pane's terminal and the thread, socket or process
  * its channel belongs to. A change runs at the pane's write gate like a typed one (terminal/input-ledger.ts
@@ -19,6 +20,7 @@ import { modelBinding, type LiveControl } from "../agents/agent-model.ts";
 import { agyShown } from "../agents/agy/agy-store.ts";
 import { startScreenMetadata } from "../agents/common/start-screen.ts";
 import { paneRead } from "../herdr/client.ts";
+import { hcMachine } from "../herdr-core/runtime.ts";
 import { omoPaneSocket } from "../panes/omo-pane-socket.ts";
 import { paneConversation } from "../panes/conversation.ts";
 import { selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
@@ -28,8 +30,9 @@ import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { offersChange, type PaneModelSelection } from "../../../packages/protocol/pane-model.ts";
 import { agyModelControl, agyModelList } from "./agy-model.ts";
 import { claudeModelControl, claudeModelList } from "./claude-model.ts";
+import { codexModelControl, codexModelList, codexStatusLine } from "./codex-model.ts";
 import type { TypedModelSources } from "./typed-model.ts";
-import { CHOICE_LOST, ModelChangeFailed, type ModelControl } from "../agents/common/model-control.ts";
+import { AGENT_CHANGED, CHOICE_LOST, ModelChangeFailed, type ModelControl } from "../agents/common/model-control.ts";
 import { omoModelControl } from "./omo-model.ts";
 import { piModelControl } from "./pi-model.ts";
 import { canTypeTerminalCommand, getTerminal, typeTerminalCommand } from "./type-command.ts";
@@ -79,7 +82,7 @@ type ConfirmModelSwitch = (paneId: string, label: string, card: string | null) =
 interface Look extends PaneModelSelection { process: string | null; conversation: string | null }
 
 interface Typed {
-  readonly agent: "claude" | "agy";
+  readonly agent: "claude" | "agy" | "codex";
   /** rejects where the agent's report or the conversation it shows cannot be read for the process `pid` */
   look(pid: number): Promise<Look>;
   /**
@@ -95,6 +98,10 @@ interface TerminalSources {
   readonly reported: TypedModelSources["reported"];
   readonly type: TypedModelSources["type"];
   readonly shows: () => Promise<boolean>;
+  /** the live screen's text */
+  readonly screen: () => Promise<string>;
+  /** presses keys in the pane at its write gate, none where the pane no longer shows the process the control was made for */
+  readonly press: (keys: string[]) => Promise<void>;
 }
 
 /**
@@ -119,6 +126,14 @@ async function typedTerminalControl(pane: HerdrPane, typed: Typed): Promise<Mode
     && now.finished_ms == null && samePaneSession(pane, await paneGet(paneId).catch(() => null));
   const control: ModelControl = typed.control({
     shows: async () => sameConversation() && await holds(await getTerminal(paneId)),
+    screen: async () => (await paneRead({ paneId, source: "detection", format: "text" })).text,
+    press: async (keys) => {
+      const writer = ovisWriter("composer");
+      const lost = await admitted(paneId, writer, async () => await holds(await getTerminal(paneId)) ? undefined : "gone", async () => {
+        await inputController.sendKeys(writer, paneId, keys);
+      });
+      if (lost === "gone") throw new ModelChangeFailed(AGENT_CHANGED);
+    },
     reported: async () => {
       fresh = false;
       const { process, conversation, ...now } = await typed.look(pid);
@@ -177,6 +192,22 @@ const agyTerminalControl = (pane: HerdrPane): Promise<ModelControl | null> => ty
   control: ({ reported, type }) => agyModelControl({ reported, type, offered: () => agyModelList() }),
 });
 
+/**
+ * A Codex that no server of Ovis's serves (every one on Windows): its model and level are read off the status line under
+ * its composer, which a list of its own hides while it is open (codex-model.ts). Its process is the terminal's.
+ */
+const codexTerminalControl = (pane: HerdrPane): Promise<ModelControl | null> => typedTerminalControl(pane, {
+  agent: "codex",
+  look: async () => {
+    const offered = await codexModelList();
+    const now = codexStatusLine((await paneRead({ paneId: pane.pane_id, source: "detection", format: "text" })).text, [...offered?.values() ?? []].map(({ choice }) => choice));
+    if (now === null) throw new Error("no Codex status line in front of this terminal");
+    const conversation = await paneConversation(pane.pane_id, undefined, { prompts: 1 }).then(({ history_id }) => history_id, () => null);
+    return { ...now, process: null, conversation };
+  },
+  control: ({ reported, type, screen, press }) => codexModelControl({ reported, type, screen, press, offered: () => codexModelList() }),
+});
+
 export async function terminalModelReason(paneId: string): Promise<string | null> {
   const driver = agentDriver((await paneGet(paneId)).agent);
   return driver.terminalModelReason?.(canTypeTerminalCommand()) ?? null;
@@ -196,5 +227,6 @@ export async function paneControl(paneId: string, lane: PaneLane, confirm?: Conf
     omoSocket: omoPaneSocket, omo: omoModelControl, pi: piModelControl,
     claude: () => claudeTerminalControl(pane, confirm),
     agy: () => agyTerminalControl(pane),
+    codex: () => canTypeTerminalCommand() && hcMachine() === null ? codexTerminalControl(pane) : Promise.resolve(null),
   });
 }
