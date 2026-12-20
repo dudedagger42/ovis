@@ -316,3 +316,31 @@ describe("Windows held-file with threads the pane's Codex spawned", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+describe("Windows held-file with many spawned threads", () => {
+  it("proves within the query cap and rechecks in few queries beside six spawned threads, naming the ones held", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-many-")));
+    try {
+      const files = Array.from({ length: 12 }, (_, i) => {
+        const file = join(root, `rollout-${i}.jsonl`);
+        writeFileSync(file, "{}");
+        utimesSync(file, 100 - i, 100 - i);
+        return file;
+      });
+      const main = files[6]!;
+      const children = [files[1]!, files[2]!, files[4]!, files[8]!, files[9]!, files[11]!];
+      const owner = { pid: process.pid + 1, started: 1n };
+      let queries = 0;
+      const holders = (paths: readonly string[]) => { queries++; return paths.some((file) => file === main || children.includes(file)) ? [owner] : []; };
+      const layout = { sessions: root, depth: 1 };
+      const spawned = (path: string) => children.includes(path);
+      const found = await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, holders, undefined, spawned);
+      expect(found?.name).toBe(main);
+      expect([...found!.spawned!].sort()).toEqual([...children].sort());
+      expect(queries).toBeLessThan(64);
+      queries = 0;
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders, undefined, spawned, found!.spawned)).toBe(true);
+      expect(queries).toBeLessThanOrEqual(3);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});

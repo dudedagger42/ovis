@@ -10,7 +10,10 @@ import type { windowsFileUsers } from "./windows-restart-manager.ts";
  * `depth` folders below `sessions`.
  */
 export type HeldLayout = { readonly sessions: string; readonly depth: number };
-export type HeldFile = { readonly name: string; readonly id: string; readonly pids: readonly number[] };
+/** `spawned`: the transcripts `skip` names (threads the pane's agent spawned) that its processes held beside `name`. */
+export type HeldFile = { readonly name: string; readonly id: string; readonly pids: readonly number[]; readonly spawned?: readonly string[] };
+/** How many of the newest transcripts `skip` is asked of before the search: spawned threads are recent, and are left out of it. */
+const SPAWNED_LOOK = 256;
 
 /** How long the Restart Manager may take for one pane: a query takes 0.2 to 1 s on a busy PC and a search needs a dozen. */
 const HELD_FILE_MS = 12_000;
@@ -154,9 +157,13 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
       if (confirmed !== null && fileId(hint.name) !== hint.id) return null;
       if (sameHolders(hint.users, confirmed)) proof = hint;
     }
+    // Spawned threads are known by their first record, not found by the Restart Manager: they are left out of the search and
+    // of the exclusion, which would otherwise bisect to each of them
+    const spawnedNames = skip === undefined ? new Set<string>() : new Set(paths.slice(0, SPAWNED_LOOK).filter(skip));
+    const searched = paths.filter(path => !spawnedNames.has(path));
     if (!proof) {
-      if (!(await scan(paths.slice(0, 32))).ok) return null;
-      if (!found.size && !(await scan(paths.slice(32))).ok) return null;
+      if (!(await scan(searched.slice(0, 32))).ok) return null;
+      if (!found.size && !(await scan(searched.slice(32))).ok) return null;
       const match = found.entries().next().value;
       if (!match) return null;
       const [name, { id, pids: heldBy }] = match;
@@ -167,7 +174,7 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     const { name, id, users } = proof;
     // Even a single remaining file is a union query here: any pane holder, shared or not, is ambiguous,
     // also of a file older than the newest 1024 (asked in batches of that size).
-    const others = [...paths.filter(path => path !== name), ...store.rest];
+    const others = [...searched.filter(path => path !== name), ...store.rest];
     for (let at = 0; at < others.length; at += 1024) {
       const batch = others.slice(at, at + 1024);
       const held = await owners(batch);
@@ -179,7 +186,21 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     if (!sameHolders(users, await owners([name], true))) return null;
     if (fileId(name) !== id) return null;
     if (key !== undefined && proofHints.get(key) === slot) slot.proof = proof;
-    return { name, id, pids: users.map(user => user.pid) };
+    // which of the spawned threads it holds beside this one: the caller must then see the screen show this one
+    async function heldOf(batch: string[]): Promise<string[] | null> {
+      if (!batch.length) return [];
+      const some = await owners(batch);
+      if (some === null) return null;
+      if (!some.length) return [];
+      if (batch.length === 1) return batch;
+      const half = Math.ceil(batch.length / 2);
+      const left = await heldOf(batch.slice(0, half));
+      const right = left === null ? null : await heldOf(batch.slice(half));
+      return left === null || right === null ? null : [...left, ...right];
+    }
+    const spawned = spawnedNames.size > 0 ? await heldOf([...spawnedNames]) : [];
+    if (spawned === null) return null;
+    return { name, id, pids: users.map(user => user.pid), ...spawned.length > 0 ? { spawned } : {} };
   } catch { return null; } // Missing directory, vanished file, or unavailable Restart Manager.
 }
 
@@ -254,7 +275,7 @@ export function heldSignature(name: string, sessions: string): string {
  * `expectedStarts` says) and by no process besides them and this one, and that no other transcript is held by them. Two queries, no search.
  */
 export async function windowsStillHeld(layout: HeldLayout, name: string, id: string, pids: readonly number[], askedAt: number | undefined,
-  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>, skip?: (path: string) => boolean): Promise<boolean> {
+  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>, skip?: (path: string) => boolean, spawned: readonly string[] = []): Promise<boolean> {
   if (askedAt === undefined) return false;
   try {
     if (fileId(name) !== id) return false;
@@ -268,7 +289,8 @@ export async function windowsStillHeld(layout: HeldLayout, name: string, id: str
     // a conversation resumed in the same process leaves this file held and opens another: none of the others may be the pane's
     const store = candidates(layout);
     if (!store) return false;
-    const others = [...store.recent, ...store.rest].filter(path => path !== name);
+    // (the spawned threads held beside it when it was proved are left out, as they were then)
+    const others = [...store.recent, ...store.rest].filter(path => path !== name && !spawned.includes(path));
     for (let at = 0; at < others.length; at += 1024) {
       const batch = others.slice(at, at + 1024);
       const mineOf = async (paths: string[]) => { const raw = await holders(paths); return raw === null ? null : raw.filter(user => pids.includes(user.pid)); };

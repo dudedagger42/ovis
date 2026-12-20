@@ -1118,6 +1118,7 @@ export function spawnedThread(path: string): boolean {
   const known = spawnedAnswers.get(path);
   if (known !== undefined) return known;
   let answer = false;
+  let whole = false;
   try {
     const fd = openSync(path, "r");
     try {
@@ -1125,11 +1126,14 @@ export function spawnedThread(path: string): boolean {
       const text = chunk.subarray(0, readSync(fd, chunk, 0, chunk.length, 0)).toString("utf8");
       const end = text.indexOf("\n");
       if (end > 0) {
+        whole = true;
         const meta = (JSON.parse(text.slice(0, end)) as { payload?: { thread_source?: unknown; source?: unknown } }).payload;
         answer = meta?.thread_source === "subagent" || (typeof meta?.source === "object" && meta.source !== null && "subagent" in meta.source);
       }
     } finally { closeSync(fd); }
   } catch { return false; }
+  // a first record not written yet, or too long to read whole, says nothing: it is asked again
+  if (!whole) return false;
   spawnedAnswers.set(path, answer);
   if (spawnedAnswers.size > 2048) spawnedAnswers.delete(spawnedAnswers.keys().next().value!);
   return answer;
@@ -1142,7 +1146,7 @@ export function spawnedThread(path: string): boolean {
 const UNPROVED_MS = 30_000;
 const unprovedHeld = new Map<string, { processes: string; home: string; sig: string; at: number; among: string[] | null; serverPids: number[]; serverStarts: Map<number, number> }>();
 const WARM_HELD_PROOF_MS = 60_000;
-const warmHeld = new Map<string, { proved: number; processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
+const warmHeld = new Map<string, { spawned: readonly string[]; proved: number; processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
 
 /**
  * Which of `among` the pane shows, by its screen: the conversations a server holds are all the screen may show, each
@@ -1203,9 +1207,11 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       const fresh = Date.now() - warm.at < WARM_HELD_MS;
       const still = warm.processes === processes && warm.home === home && warm.sig !== "" && heldSignature(warm.name, layout.sessions) === warm.sig
         && Date.now() - warm.proved < WARM_HELD_PROOF_MS
-        && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts, spawnedThread));
+        && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts, spawnedThread, warm.spawned));
       if (still && (await codexProcessesOf(paneId)).key === processes) {
         if (!fresh) warm.at = Date.now();
+        // beside threads its Codex spawned the terminal may show one of those: the screen must show this one
+        if (warm.spawned.length > 0) return inferredAmong(paneId, [warm.path], home, async () => [warm.path]);
         proofs?.set(warm.path, warm.id);
         return { path: warm.path, how: "held" };
       }
@@ -1219,11 +1225,12 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
-      proofs?.set(path, held.id);
       unprovedHeld.delete(paneId);
       warmHeld.delete(paneId);
-      warmHeld.set(paneId, { proved: Date.now(), processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
+      warmHeld.set(paneId, { spawned: held.spawned ?? [], proved: Date.now(), processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
       if (warmHeld.size > 64) warmHeld.delete(warmHeld.keys().next().value!);
+      if (held.spawned !== undefined) return inferredAmong(paneId, [path], home, async () => [path]);
+      proofs?.set(path, held.id);
       return { path, how: "held" };
     }
     // Codex 0.179 runs conversations in a managed app server child of the TUI, which holds their rollouts. It may serve
