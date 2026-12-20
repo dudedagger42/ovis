@@ -10,7 +10,7 @@ export interface WorkspaceMoved { ok: true; order_epoch?: string; moved_seq?: nu
 export interface CreateWorkspaceRequest {
   cwd?: string | null;
   label?: string | null;
-  agent?: { kind: string; name?: string; args?: string[] } | null;
+  agent?: { kind: string; name?: string; args?: string[]; account?: string } | null;
   /**
    * the user's first message for the agent, sent by this request: the bridge queues it for the
    * agent's first ready turn through its pending path (apps/host/core/pending.ts), where the pane's

@@ -8,7 +8,7 @@ import type { ConversationSearchResponse } from "../protocol/conversation-search
 import type { PaneModelChange, PaneModelChanged, PaneModelState } from "../protocol/pane-model.ts";
 import type { PaneDocuments } from "../protocol/files.ts";
 import { machinePath } from "../protocol/machines.ts";
-import type { AgentKind, AgentRenameRequest, CommandOutcome, FocusPaneRequest, IntegrationsResponse, InteractivePrompt, OmoActivity, ClaudeArtifact, OmpBtwHistory, SideQuestionAnswer, PaneBackgroundAgentDetail, PaneDirection, PaneInfo, PanePlan, PaneReadResult, PaneResized, PaneSwapped, PaneZoomed, PaneFindRequest, PaneFindResponse, PlanStep, PromptAnswer, ResizePaneRequest, SessionSnapshot, SetSplitRatioRequest, SlashCommand, SplitPaneDirection, SwapPaneRequest, MovePaneRequest, PaneMoved, PluginActionRequest, PluginActionResult, PluginActions, PluginActionsResponse, ZoomPaneRequest } from "../protocol/protocol.ts";
+import type { AgentAccounts, AgentKind, AgentRenameRequest, CommandOutcome, FocusPaneRequest, IntegrationsResponse, InteractivePrompt, OmoActivity, ClaudeArtifact, OmpBtwHistory, SideQuestionAnswer, PaneBackgroundAgentDetail, PaneDirection, PaneInfo, PanePlan, PaneReadResult, PaneResized, PaneSwapped, PaneZoomed, PaneFindRequest, PaneFindResponse, PlanStep, PromptAnswer, ResizePaneRequest, SessionSnapshot, SetSplitRatioRequest, SlashCommand, SplitPaneDirection, SwapPaneRequest, MovePaneRequest, PaneMoved, PluginActionRequest, PluginActionResult, PluginActions, PluginActionsResponse, ZoomPaneRequest } from "../protocol/protocol.ts";
 import { SUPPORTED_AGENT_KINDS } from "../protocol/supported-agents.ts";
 import type { PaneScrollInfo } from "../protocol/runtime-api.ts";
 import { ApiError, type HostHttp } from "./host-http.ts";
@@ -143,6 +143,12 @@ export function createPanesRequests(http: HostHttp) {
     // filtered here, not on the server: a remote PC's older bridge still answers every manifest,
     // and says nothing of what is installed, so its supported kinds are all offered
     return (await getJson<{ agents: AgentKind[] }>(machinePath(machineId, "agents"))).agents.filter((agent) => SUPPORTED_AGENT_KINDS.has(agent.kind) && agent.installed !== false);
+  }
+
+  /** The Claude Code sign-ins of that PC a new session may start under (the account picker); none on a PC whose bridge predates the route */
+  async function fetchAgentAccounts(machineId = "local"): Promise<AgentAccounts> {
+    const answer = await getJson<Partial<AgentAccounts>>(machinePath(machineId, "workspace/agent-accounts"));
+    return { claude: Array.isArray(answer.claude) ? answer.claude : [] };
   }
 
   async function fetchAgentCatalog(machineId = "local", signal?: AbortSignal, recheck = false): Promise<AgentCatalogResponse> {
@@ -283,7 +289,7 @@ export function createPanesRequests(http: HostHttp) {
     shareSeen, fetchSession, searchPaneConversation, fetchPluginActions, runPluginAction, fetchPluginActionStatus,
     fetchPaneScroll, scrollPane, findPane, fetchPaneSelection, closePane, focusPane, fetchPaneModel,
     fetchAgentModels, changePaneModel, renamePane, renameAgent, splitPane, zoomPane, swapPane, swapPaneWith,
-    movePaneBeside, setSplitRatio, resizePane, clearPane, fetchAgentKinds, fetchAgentCatalog, startAgentInstall,
+    movePaneBeside, setSplitRatio, resizePane, clearPane, fetchAgentKinds, fetchAgentAccounts, fetchAgentCatalog, startAgentInstall,
     fetchIntegrations, fetchAgentSkills, changeAgentSkills, fetchAgentCommands, fetchPaneOmoActivity, fetchPaneBackgroundAgent, fetchPaneArtifacts,
     fetchPaneBtw, askSideQuestion, closeSideQuestion, fetchPanePlan, fetchPaneFiles, fetchPaneDocuments,
     fetchPanePromptState, answerPanePrompt, fetchPaneCommands, readTranscript, uploadAttachment, readPage,

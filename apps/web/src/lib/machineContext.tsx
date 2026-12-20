@@ -82,6 +82,7 @@ export function useMachineApi() {
     renameWorkspace: (workspace: string, label: string) => host.workspaces.renameWorkspace(workspace, label, id),
     moveWorkspace: (workspace: string, index: number) => host.workspaces.moveWorkspace(workspace, index, id),
     fetchAgentKinds: () => api.fetchAgentKinds(id),
+    fetchAgentAccounts: () => api.fetchAgentAccounts(id),
     fetchIntegrations: () => api.fetchIntegrations(id),
     fetchDirectories: (path: string, hidden: boolean, files = false, pane: string | null = null) => host.files.fetchDirectories(path, hidden, id, files, pane),
     createDirectory: (path: string, name: string) => host.files.createDirectory(path, name, id),

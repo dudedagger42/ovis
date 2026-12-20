@@ -54,6 +54,8 @@ export const WORKSPACE_JA: Record<string, string> = {
   "Starting shell…": "シェルを起動しています…",
   "Directory not found": "ディレクトリが見つかりません",
   "model, effort": "モデル、推論レベル",
+  "The Claude sign-in this session uses": "このセッションが使う Claude のサインイン",
+  "A worktree starts under the default account. Choose Default, or open the folder as a workspace.": "ワークツリーは既定のアカウントで起動します。「既定」を選ぶか、フォルダをワークスペースとして開いてください。",
   "Ultracode": "Ultracode",
   "Claude Code 2.1.284 or later": "Claude Code 2.1.284 以降",
   "Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.": "どの推論レベルでも動的ワークフローを実行します。Claude Code 2.1.284 以降が必要です。",

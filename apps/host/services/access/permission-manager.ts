@@ -22,7 +22,7 @@ const PRIVATE_READS = new Set([
 export const proxyReadNeedsDrive = (path: string): boolean => path === "account/status" || PRIVATE_READS.has(path);
 
 function readNeedsDrive(path: string): boolean {
-  return PRIVATE_READS.has(path) || path === "agents/models" || path.startsWith("fs/") || path === "workspace/directories"
+  return PRIVATE_READS.has(path) || path === "agents/models" || path.startsWith("fs/") || path === "workspace/directories" || path === "workspace/agent-accounts"
     || /^workspace\/(?:diff|git|github)\//.test(path) || /^workspace\/pr(?:\/|$)/.test(path);
 }
 

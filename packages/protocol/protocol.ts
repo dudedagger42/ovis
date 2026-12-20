@@ -536,16 +536,22 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         as it does for a send cancelled before any reply; older servers send neither)
  *  POST   /api/pane/prompt/answer { pane_id, prompt_id, option_index?, option_indices?, custom_text? }
  *         -> { ok: true } | 409 prompt_changed (the screen no longer shows that prompt)
- *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args? }, env? }
+ *  GET    /api/workspace/agent-accounts -> AgentAccounts ({ claude: [{ key, label }] }: the Claude Code sign-ins of this PC
+ *         itself, the usage list's keys with their emails, for the new session dialog's account picker)
+ *  POST   /api/workspace/create { cwd?, label?, agent?: { kind, name?, args?, account? }, env? }
  *         -> WorkspaceCreated (workspace.create, then agent.start in the root pane when `agent` is given;
  *         omo, gjc, dsh-tui and cmd, which herdr cannot start, are typed into the root pane's shell)
- *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args? }, first_message?, first_message_connection?, env? }
+ *  POST   /api/tab/create { workspace_id, cwd?, label?, agent?: { kind, name?, args?, account? }, first_message?, first_message_connection?, env? }
  *         -> TabCreated (tab.create in that workspace, then the same agent launch in the tab's root
  *         pane; without cwd herdr uses the workspace's folder, without label the tab's number)
  *         Both creates trim `label`; a blank one counts as not given, one over MAX_LABEL_CHARS
  *         (packages/protocol/labels.ts) is refused with 400 label_too_long. `env` ({ NAME: value }) is set in the
  *         new pane's shell, and so in an agent it starts: names are shell identifiers, values text
  *         without control characters, at most 64 names and 32 KiB in all (else 400 invalid_env).
+ *         `agent.account` (Claude only) is the key of a sign-in GET /api/workspace/agent-accounts lists: the server sets that
+ *         account's CLAUDE_CONFIG_DIR in the new pane's env (over one `env` names; the default ~/.claude home sets nothing,
+ *         as CLAUDE_CONFIG_DIR=~/.claude would read another file). A key no sign-in has now, or any other agent kind:
+ *         400 unknown_account. A worktree create takes none (herdr's worktree.create has no env): 400 account_unsupported.
  *  POST   /api/tab/rename { tab_id, label } -> { ok: true } (tab.rename; an empty label is refused:
  *         herdr would keep it as the name; over MAX_LABEL_CHARS: 400 label_too_long)
  *  POST   /api/tab/move { tab_id, insert_index } -> TabMoved
@@ -835,7 +841,7 @@ export type { FileKind, FileInfo, MarkdownDocument, PaneDocuments, ProjectFavico
 export type { RepoDiffScope, RepoBranchComparison, RepoDiffRefs, RepoDiffStatus, RepoDiffRepository, RepoDiffFile, RepoDiffFileList, RepoDiffFilePatch } from "./repo-diff.ts";
 export type { RepoPerson, RepoCommit, RepoLog, RepoBranch, RepoBranches, RepoCommitDetail } from "./repo-log.ts";
 
-export type { AgentKind } from "./agents.ts";
+export type { AgentKind, AgentAccounts } from "./agents.ts";
 
 export type { AgentIntegration, IntegrationsResponse } from "./integrations.ts";
 

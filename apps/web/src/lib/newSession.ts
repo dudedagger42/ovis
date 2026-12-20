@@ -16,12 +16,14 @@ export interface NewSessionFields {
   effort: string;
   ultracode?: boolean | undefined;
   prompt: string;
+  /** Claude only: the usage key of the sign-in to start under (POST create `agent.account`); empty: the default */
+  account?: string | undefined;
 }
 
 export type FirstPrompt = { text: string; via: "positional" | "pending" };
 
 export type NewSessionLaunch =
-  | { agent: { kind: string; args?: string[] } | null; prompt: FirstPrompt | null }
+  | { agent: { kind: string; args?: string[]; account?: string } | null; prompt: FirstPrompt | null }
   | { fault: "model" | "effort" | "ultracode" | "prompt" };
 
 export function newSessionLaunch(fields: NewSessionFields, modes: LaunchModes): NewSessionLaunch {
@@ -29,8 +31,9 @@ export function newSessionLaunch(fields: NewSessionFields, modes: LaunchModes): 
   if (fault !== null) return { fault };
   const via = firstPromptDelivery(fields.agent, fields.prompt);
   const text = fields.prompt.trim();
+  const agent = launchAgent(fields.agent, modes, { model: fields.model, effort: fields.effort, ultracode: fields.ultracode, prompt: via === "positional" ? text : "" });
   return {
-    agent: launchAgent(fields.agent, modes, { model: fields.model, effort: fields.effort, ultracode: fields.ultracode, prompt: via === "positional" ? text : "" }),
+    agent: agent !== null && agent.kind === "claude" && fields.account ? { ...agent, account: fields.account } : agent,
     prompt: via === null ? null : { text, via },
   };
 }
@@ -74,4 +77,30 @@ export function firstMessageOutcome(request: CreateWorkspaceRequest, result: Wor
   const answer = result.first_message;
   if (answer && "id" in answer) return { kind: "queued" };
   return { kind: "not_queued", error: answer && "error" in answer ? answer.error : null };
+}
+
+/** the dialog's last account, as the last agent is (AgentPicker's rememberAgent), kept for each PC: an account is one PC's sign-in */
+const accountKey = (machineId: string): string => `ovis:new-session-account:${machineId}`;
+
+export function rememberedAccount(machineId: string): string {
+  try {
+    return window.localStorage.getItem(accountKey(machineId)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** "" (the default account) forgets the choice */
+export function rememberAccount(machineId: string, account: string): void {
+  try {
+    if (account === "") window.localStorage.removeItem(accountKey(machineId));
+    else window.localStorage.setItem(accountKey(machineId), account);
+  } catch {
+    /* private mode: the choice simply is not remembered */
+  }
+}
+
+/** the account to start with: the remembered one while this PC still lists it, else the default ("") */
+export function startingAccount(remembered: string, listed: readonly { key: string }[]): string {
+  return listed.some((account) => account.key === remembered) ? remembered : "";
 }

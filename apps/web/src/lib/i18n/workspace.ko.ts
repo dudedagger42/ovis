@@ -54,6 +54,8 @@ export const WORKSPACE_KO: Record<string, string> = {
   "Starting shell…": "셸 시작 중…",
   "Directory not found": "폴더를 찾을 수 없습니다",
   "model, effort": "모델, 추론 강도",
+  "The Claude sign-in this session uses": "이 세션이 사용하는 Claude 로그인",
+  "A worktree starts under the default account. Choose Default, or open the folder as a workspace.": "워크트리는 기본 계정으로 시작합니다. 기본값을 선택하거나 폴더를 워크스페이스로 여세요.",
   "Ultracode": "Ultracode",
   "Claude Code 2.1.284 or later": "Claude Code 2.1.284 이상",
   "Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.": "어떤 추론 강도에서든 동적 워크플로를 실행합니다. Claude Code 2.1.284 이상이 필요합니다.",

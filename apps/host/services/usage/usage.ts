@@ -622,6 +622,45 @@ export async function localSignInPlace(ctx: UsageContext, key: string): Promise<
   return null;
 }
 
+/** One Claude Code sign-in of this PC a new session may start under: the usage key and the account's email */
+export interface LocalClaudeAccount {
+  readonly key: string;
+  readonly label: string | null;
+}
+
+/**
+ * The Claude Code accounts signed in on this PC itself (its default home and every config directory the usage list
+ * reads), each once, read from the files without asking any provider. A home whose sign-in cannot be read is left out,
+ * and so is a sign-in that names no account, or one account signed in in more than one home: neither can be told by a key.
+ */
+export async function localClaudeAccounts(ctx: UsageContext): Promise<LocalClaudeAccount[]> {
+  const tokens = new Set<string>();
+  const places = new Map<string, { label: string | null; homes: number }>();
+  for (const found of await claude.signIns(ctx)) {
+    if ("locked" in found || !found.account || found.account.localOnly || tokens.has(found.token)) continue;
+    tokens.add(found.token);
+    const key = accountKey("claude", found.account, found.source);
+    const seen = places.get(key);
+    if (seen) seen.homes += 1;
+    else places.set(key, { label: found.account.label ?? null, homes: 1 });
+  }
+  // one account signed in in several homes (each its own token) is left out: which home is meant cannot be told (localSignInPlace)
+  return [...places].filter(([, place]) => place.homes === 1).map(([key, place]) => ({ key, label: place.label }));
+}
+
+/**
+ * The environment that starts Claude Code under the account listed as `key`: its config directory. The default home
+ * (~/.claude with ~/.claude.json beside it) sets nothing: CLAUDE_CONFIG_DIR=~/.claude would make Claude Code look for
+ * its settings in ~/.claude/.claude.json, another file, and so another sign-in. "unknown": no sign-in here has that key
+ * now (or the same account is signed in in more than one folder, so which one is meant cannot be told).
+ */
+export async function claudeAccountEnv(ctx: UsageContext, key: string): Promise<Record<string, string> | "unknown"> {
+  if (!key.startsWith("claude:")) return "unknown";
+  const place = await localSignInPlace(ctx, key);
+  if (place === null || "ambiguous" in place || place.provider !== "claude") return "unknown";
+  return place.home.kind === "dir" ? { CLAUDE_CONFIG_DIR: place.home.dir } : {};
+}
+
 /** Whether a credential's text is JSON at all: one that is not cannot be told from a sign-in. */
 function isJson(text: string): boolean {
   try { JSON.parse(text); return true; } catch { return false; }

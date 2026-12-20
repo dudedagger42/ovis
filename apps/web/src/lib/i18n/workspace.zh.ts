@@ -54,6 +54,8 @@ export const WORKSPACE_ZH: Record<string, string> = {
   "Starting shell…": "正在启动 Shell…",
   "Directory not found": "找不到目录",
   "model, effort": "模型、推理强度",
+  "The Claude sign-in this session uses": "此会话使用的 Claude 登录",
+  "A worktree starts under the default account. Choose Default, or open the folder as a workspace.": "工作树以默认账户启动。请选择“默认”,或将该文件夹作为工作区打开。",
   "Ultracode": "Ultracode",
   "Claude Code 2.1.284 or later": "Claude Code 2.1.284 或更高版本",
   "Dynamic workflows at any effort level. Needs Claude Code 2.1.284 or later.": "在任意推理强度下运行动态工作流。需要 Claude Code 2.1.284 或更高版本。",

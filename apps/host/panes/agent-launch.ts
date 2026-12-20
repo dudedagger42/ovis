@@ -15,7 +15,8 @@ import { capabilities } from "../runtime/capabilities.ts";
 import { userHome } from "../../../packages/protocol/user-home.ts";
 import { beginPersonResume, storedSessionOfLaunch, type ResumeLock } from "./session-resume.ts";
 
-export type AgentPayload = { kind?: unknown; name?: unknown; args?: unknown };
+/** `account`: a create route's own field, taken off before the launch (routes/workspace-routes.ts accountOf) */
+export type AgentPayload = { kind?: unknown; name?: unknown; args?: unknown; account?: unknown };
 
 export function agentFault(agent: AgentPayload | undefined): string | null {
   if (agent === undefined) return null;
