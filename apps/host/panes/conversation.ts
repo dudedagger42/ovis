@@ -267,7 +267,10 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     // /clear reports working for a moment (#2550)
     const status = snapshot.panes.find((pane) => pane.pane_id === paneId)?.agent_status;
     if ((status === "working" && error.source !== "claude-transcript" && error.source !== "agy-transcript") || status === "blocked") throw error;
-    return notBegun(error.source, `unwritten:${error.sessionId}`);
+    const answer = await notBegun(error.source, `unwritten:${error.sessionId}`);
+    // a Claude that has written nothing yet still runs as the account of its config dir
+    const usageKey = error.source === "claude-transcript" && error.configDir !== undefined ? claudeUsageKey(error.configDir, userHome()) : null;
+    return usageKey === null ? answer : { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
   };
 
   const pane = snapshot.panes.find((candidate) => candidate.pane_id === paneId);

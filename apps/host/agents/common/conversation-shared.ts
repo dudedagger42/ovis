@@ -132,7 +132,8 @@ export function openBound(path: string, flags: number | string = constants.O_RDO
 }
 
 export class ConversationNotStarted extends ConversationUnavailable {
-  constructor(readonly sessionId: string, readonly source: RecognizedConversation["source"] = "omo-transcript", readonly identity: string = sessionId) {
+  // configDir: a Claude's config dir, where its transcript will be, when known
+  constructor(readonly sessionId: string, readonly source: RecognizedConversation["source"] = "omo-transcript", readonly identity: string = sessionId, readonly configDir?: string) {
     super("session_not_written");
     this.name = "ConversationNotStarted";
   }

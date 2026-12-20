@@ -165,7 +165,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
   } else if (!reported) {
     session = live;
   }
-  return { home, session, live, configDir, projectName, pid: only?.pid, foreground: attach === null ? live : attach.session };
+  return { home, session, live, configDir, storeKnown: Boolean(processDir), projectName, pid: only?.pid, foreground: attach === null ? live : attach.session };
 }
 
 /**
@@ -176,7 +176,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
  */
 export async function claudeTranscriptPath(paneId: string, cwds: readonly (string | null | undefined)[], onProcess?: (pid: number, attach: boolean) => void, known?: KnownProcesses, proofs?: Map<string, string>, pane?: HerdrPane): Promise<string> {
   const observe = observeClaude(paneId);
-  const { home, session, live, configDir, projectName, pid, foreground } = await transcriptSource(paneId, known, onProcess, pane).catch(error => {
+  const { home, session, live, configDir, storeKnown, projectName, pid, foreground } = await transcriptSource(paneId, known, onProcess, pane).catch(error => {
     observe(undefined, null);
     throw error;
   });
@@ -184,7 +184,7 @@ export async function claudeTranscriptPath(paneId: string, cwds: readonly (strin
   if (typeof session !== "string" || !SESSION_ID.test(session)) throw new ConversationUnavailable("no_session_id");
   const path = await claudeTranscriptFile(home, session, cwds, configDir, { selected: live }, proofs, projectName);
   // Claude writes the file with its first message: until then the session it reports holds nothing
-  if (!path) throw new ConversationNotStarted(live ?? session, "claude-transcript");
+  if (!path) throw new ConversationNotStarted(live ?? session, "claude-transcript", live ?? session, storeKnown ? configDir : undefined);
   return path;
 }
 
