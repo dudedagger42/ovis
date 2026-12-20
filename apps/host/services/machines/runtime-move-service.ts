@@ -1,4 +1,5 @@
 import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
+import { claudeProgram } from "../../agents/claude/claude-program.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -289,7 +290,8 @@ export async function coreDestination(stateDir: string, id: string, core: string
         for (const deadline = Date.now() + 10_000; ;) {
           const names = (await sessionSnapshot(socket)).agents.map((agent) => agent.name);
           try {
-            await inputController.startAgent(ovisWriter("agent"), { name: freeAgentName(kind, names), kind, paneId, args: plain, timeoutMs: 60_000 }, socket);
+            const native = kind === "claude" ? await claudeProgram() : null;
+            await inputController.startAgent(ovisWriter("agent"), { name: freeAgentName(kind, names), kind, paneId, args: plain, timeoutMs: 60_000, ...(native !== null && { agentProgram: native }) }, socket);
             return;
           } catch (error) {
             if (!(error instanceof HerdrError && error.code === "agent_pane_busy" && Date.now() < deadline)) {

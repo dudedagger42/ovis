@@ -1,5 +1,9 @@
-import { expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { expect, it, spyOn } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as runtime from "../herdr-core/runtime.ts";
+import { claudeProgram, forgetClaudePath, nativeClaude } from "../agents/claude/claude-program.ts";
 import { parseConversationMetadata } from "../panes/conversation-metadata.ts";
 import { ConversationReadPending } from "../agents/common/conversation-shared.ts";
 import { claudeChoices, claudeModelControl, claudeModelList, type ClaudeModelSources } from "./claude-model.ts";
@@ -205,4 +209,46 @@ it("asks Claude for its list once a while, and again sooner after it gave none",
   answer.now = null;
   expect(await claudeModelList(at, ask)).toBeNull();
   expect(asks).toBe(4);
+});
+
+it("asks Claude for its models by the native install's file when herdr-core's PATH lacks `claude`", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ovis-claude-program-"));
+  try {
+    mkdirSync(join(home, ".local", "bin"), { recursive: true });
+    writeFileSync(join(home, ".local", "bin", "claude.exe"), "");
+    const file = join(home, ".local", "bin", "claude.exe");
+    const answers = { found: false };
+    const options = { platform: "win32", home, onPath: async () => answers.found };
+    expect(nativeClaude(home, "win32")).toBe(file);
+    expect(nativeClaude(home, "linux")).toBeNull();
+    expect(await claudeProgram(options)).toBe(file);
+    answers.found = true;
+    expect(await claudeProgram(options)).toBeNull();
+    // an install with no file, and another machine of the core
+    expect(await claudeProgram({ ...options, home: join(home, "none"), onPath: async () => false })).toBeNull();
+    const machine = spyOn(runtime, "hcMachine").mockReturnValue({ name: "lab", id: "lab-id" });
+    try { expect(await claudeProgram({ ...options, onPath: async () => false })).toBeNull(); } finally { machine.mockRestore(); }
+    // askClaude goes through herdr-core's machine.exec with that file as the program (and `claude` where the core finds it)
+    const ran: string[][] = [];
+    let onCorePath = false;
+    const core = { call: async (_method: string, params: { argv: string[] }) => { ran.push(params.argv); return { code: params.argv[0] === "where.exe" || params.argv[0] === "/bin/sh" ? (onCorePath ? 0 : 1) : 0, timed_out: false, stdout: "" }; } };
+    const connection = spyOn(runtime, "coreConnection").mockReturnValue(core as unknown as ReturnType<typeof runtime.coreConnection>);
+    const local = spyOn(runtime, "hcMachine").mockReturnValue(null);
+    const saved = { HOME: process.env["HOME"], USERPROFILE: process.env["USERPROFILE"] };
+    process.env["HOME"] = home; process.env["USERPROFILE"] = home;
+    const native = join(home, ".local", "bin", process.platform === "win32" ? "claude.exe" : "claude");
+    writeFileSync(native, "");
+    try {
+      forgetClaudePath();
+      await claudeModelList(Date.now() + 100 * 60_000, undefined);
+      expect(ran.at(-1)![0]).toBe(native);
+      onCorePath = true;
+      forgetClaudePath();
+      await claudeModelList(Date.now() + 200 * 60_000, undefined);
+      expect(ran.at(-1)![0]).toBe("claude");
+    } finally {
+      for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+      local.mockRestore(); connection.mockRestore(); forgetClaudePath();
+    }
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });
