@@ -9,7 +9,7 @@ import { ConversationReadPending, type FileIdentity, openBound, readBound } from
 import { paneRead, sessionSnapshot, type ProcessInfo } from "../../herdr/client.ts";
 import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
-import { heldSignature, windowsHeldAmong, windowsHeldFile, windowsStillHeld } from "../../platform/windows-held-file.ts";
+import { heldSignature, storeSignature, windowsHeldAmong, windowsHeldFile, windowsStillHeld } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
@@ -1107,6 +1107,13 @@ const readsInFlight = new Map<string, Promise<{ found: CodexTranscript | null; p
  * few seconds) one query of the one file still names the same holders.
  */
 const WARM_HELD_MS = 5000;
+/**
+ * A Windows pane the Restart Manager's search found nothing held for, or only conversations a shared app server holds: kept for
+ * `UNPROVED_MS` so each tick does not search again. It stands while the pane's processes are the same and nothing was created in
+ * the store; `among` is what the server held then (null: nothing).
+ */
+const UNPROVED_MS = 30_000;
+const unprovedHeld = new Map<string, { processes: string; home: string; sig: string; at: number; among: string[] | null }>();
 const warmHeld = new Map<string, { processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
 
 /**
@@ -1143,6 +1150,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     const open = new Set(panes.map((pane) => pane.pane_id));
     for (const pane of [...boundRollouts.keys()]) if (!open.has(pane)) boundRollouts.delete(pane);
     for (const pane of [...warmHeld.keys()]) if (!open.has(pane)) warmHeld.delete(pane);
+    for (const pane of [...unprovedHeld.keys()]) if (!open.has(pane)) unprovedHeld.delete(pane);
     for (const key of [...lookupAnswers.keys()]) if (!open.has(key.slice(key.indexOf("\0") + 1))) lookupAnswers.delete(key);
   }
   // before the processes are read: a holder the Restart Manager says started after it is a reused pid, no Codex of the pane
@@ -1172,11 +1180,16 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       }
       warmHeld.delete(paneId);
     }
-    const held = await windowsHeldFile(layout, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
+    const storeSig = storeSignature(layout.sessions);
+    const idle = unprovedHeld.get(paneId);
+    const sameStore = idle !== undefined && storeSig !== "" && idle.processes === processes && idle.home === home && idle.sig === storeSig;
+    const known = sameStore && Date.now() - idle.at < UNPROVED_MS ? idle : undefined;
+    const held = known !== undefined ? null : await windowsHeldFile(layout, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
       proofs?.set(path, held.id);
+      unprovedHeld.delete(paneId);
       warmHeld.delete(paneId);
       warmHeld.set(paneId, { processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
       if (warmHeld.size > 64) warmHeld.delete(warmHeld.keys().next().value!);
@@ -1185,16 +1198,25 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     // Codex 0.179 runs conversations in a managed app server child of the TUI, which holds their rollouts. It may serve
     // other clients too (a closed pane's thread, an exec, a --remote TUI), so what it holds proves nothing alone: the
     // screen picks among them, as it does among the conversations a server tells.
-    const servers = await windowsAppServers(codexProcesses).catch(() => []);
-    if (servers.length > 0) {
-      const serverStarts = new Map(servers.map(({ pid, started }) => [pid, started] as const));
-      const serverPids = servers.map(({ pid }) => pid);
-      const among = await windowsHeldAmong(layout, serverPids, askedAt, undefined, serverStarts);
-      if (among !== null && among.length > 0) {
-        return (await codexProcessesOf(paneId)).key === processes
-          ? inferredAmong(paneId, among, home, () => windowsHeldAmong(layout, serverPids, Date.now(), undefined, serverStarts))
-          : null;
+    let among: string[] | null = known !== undefined ? known.among : null;
+    let serverPids: number[] = [];
+    let serverStarts = new Map<number, number>();
+    if (known === undefined) {
+      const servers = await windowsAppServers(codexProcesses).catch(() => []);
+      serverStarts = new Map(servers.map(({ pid, started }) => [pid, started] as const));
+      serverPids = servers.map(({ pid }) => pid);
+      if (servers.length > 0) among = await windowsHeldAmong(layout, serverPids, askedAt, undefined, serverStarts);
+      if (storeSig !== "") {
+        unprovedHeld.delete(paneId);
+        unprovedHeld.set(paneId, { processes, home, sig: storeSig, at: Date.now(), among: among !== null && among.length > 0 ? among : null });
+        if (unprovedHeld.size > 64) unprovedHeld.delete(unprovedHeld.keys().next().value!);
       }
+    }
+    if (among !== null && among.length > 0) {
+      const names = among;
+      return (await codexProcessesOf(paneId)).key === processes
+        ? inferredAmong(paneId, names, home, async () => known !== undefined ? names : windowsHeldAmong(layout, serverPids, Date.now(), undefined, serverStarts))
+        : null;
     }
   }
   const told = !attached && open.size === 0 ? await servedRollouts(paneId, codexProcesses, home) : null;

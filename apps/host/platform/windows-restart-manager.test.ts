@@ -1,3 +1,5 @@
+import { FileBusyError, setFilePoolOptions } from "./file-pool.ts";
+import { windowsFileUsersAsync } from "./windows-restart-manager.ts";
 import { expect, it } from "bun:test";
 import { type RestartManagerApi, windowsFileUsers } from "./windows-restart-manager.ts";
 
@@ -50,4 +52,16 @@ it("retries and reallocates when RmGetList returns ERROR_MORE_DATA (234) with gr
   const users = windowsFileUsers(["C:\\path\\presence\\test.lock"], mockApi);
   expect(users?.map(({ pid }) => pid)).toEqual([4242, 4243]);
   expect(callIndex).toBe(3);
+});
+
+it("asks the Restart Manager on a file thread, and answers nothing when no thread answers", async () => {
+  const asked: string[][] = [];
+  setFilePoolOptions({ inline: (task) => { asked.push((task as unknown as { paths: string[] }).paths); return [{ pid: 7, started: 9n }]; } });
+  try {
+    expect(await windowsFileUsersAsync(["a.jsonl"])).toEqual([{ pid: 7, started: 9n }]);
+    expect(await windowsFileUsersAsync([])).toEqual([]);
+    expect(asked).toEqual([["a.jsonl"]]);
+    setFilePoolOptions({ inline: () => { throw new FileBusyError("every file thread is busy"); } });
+    expect(await windowsFileUsersAsync(["a.jsonl"])).toBeNull();
+  } finally { setFilePoolOptions(); }
 });

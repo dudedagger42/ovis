@@ -19,6 +19,7 @@ import { processStartedAt } from "../../platform/process-start.ts";
 import * as kiro from "./kiro-terminal.ts";
 import * as tmux from "./tmux-terminal.ts";
 import * as restartManager from "../../platform/windows-restart-manager.ts";
+import { setFilePoolOptions } from "../../platform/file-pool.ts";
 import * as windows from "../../platform/windows-processes.ts";
 import * as herdr from "../../herdr/client.ts";
 import { paneConversation } from "../../panes/conversation.ts";
@@ -74,6 +75,8 @@ function addThread(id: string, rollout: string, cwd: string, created: number, up
 }
 
 beforeEach(() => {
+  // the Restart Manager queries run on a file thread; here in this one, where the tests' spies on them are
+  setFilePoolOptions({ inline: (task) => (task as unknown as { op: string; paths: string[] }).op === "windows-file-users" ? restartManager.windowsFileUsers((task as unknown as { paths: string[] }).paths) : null });
   root = mkdtempSync(join(tmpdir(), "ovis-codex-processes-"));
   home = join(root, "codex");
   mkdirSync(join(home, "sessions"), { recursive: true });
@@ -145,6 +148,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  setFilePoolOptions();
   for (const child of children.splice(0)) {
     child.kill();
     await child.exited;
@@ -781,6 +785,54 @@ it("rereads a Windows Codex rollout it proved held without asking the Restart Ma
     windows.forgetWindowsProcessTable();
     await resolveHow();
     expect(queries).toBeGreaterThan(proved);
+  } finally {
+    windows.forgetWindowsProcessTable();
+    Object.defineProperty(process, "platform", { value: platform });
+    for (const spy of spies) spy.mockRestore();
+  }
+});
+
+it("does not search the Restart Manager again on every read for a Windows pane whose rollout it could not prove", async () => {
+  const snapshot = labelledSnapshot();
+  const pane = snapshot.panes[0]!;
+  const dated = join(home, "sessions", "2026", "12", "02");
+  mkdirSync(dated, { recursive: true });
+  writeFileSync(join(dated, `rollout-2026-12-02T22-32-49-${thread}.jsonl`), "{}");
+  const launcher = { pid: 1003, name: "node.exe", argv: ["node.exe", "codex.js"] };
+  const rows = [
+    { pid: 1003, parent: 1001, path: "node.exe", commandLine: "node.exe codex.js", started: 120 },
+    { pid: 1004, parent: 1003, path: "codex.exe", commandLine: "codex.exe", started: 130 },
+  ];
+  let queries = 0;
+  const spies = [
+    spyOn(herdr, "agentGet").mockResolvedValue(pane),
+    spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, shell_pid: 1001, foreground_processes: [launcher] }),
+    spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text: "", format: "text", source: "recent", truncated: false }),
+    spyOn(windows, "tryWindowsProcessTable").mockImplementation(async () => rows.map((row) => ({ ...row }))),
+    spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started),
+    // nothing of the pane's holds any rollout
+    spyOn(restartManager, "windowsFileUsers").mockImplementation(() => { queries++; return []; }),
+  ];
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  windows.forgetWindowsProcessTable();
+  try {
+    await resolveHow();
+    const searching = queries;
+    expect(searching).toBeGreaterThan(0);
+    await resolveHow();
+    await resolveHow();
+    expect(queries).toBe(searching);
+    // a rollout created in the store, or the later of 30 s, ask again
+    mkdirSync(join(home, "sessions", "2026", "12", "03"));
+    await resolveHow();
+    expect(queries).toBeGreaterThan(searching);
+    const second = queries;
+    await resolveHow();
+    expect(queries).toBe(second);
+    using _later = spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+    await resolveHow();
+    expect(queries).toBeGreaterThan(second);
   } finally {
     windows.forgetWindowsProcessTable();
     Object.defineProperty(process, "platform", { value: platform });

@@ -1,6 +1,7 @@
 /** Bounded, read-only Restart Manager queries shared by the Windows transcript resolvers. */
 import { join } from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
+import { FileBusyError, fileTask, type FileOperation } from "./file-pool.ts";
 
 const RM_PROCESS_INFO_SIZE = 668; // RM_UNIQUE_PROCESS(12) + 256 WCHAR + 64 WCHAR + 4 x 4-byte fields
 const MAX_WINDOWS_CANDIDATES = 4096;
@@ -66,4 +67,23 @@ export function windowsFileUsers(paths: readonly string[], api?: RestartManagerA
     }
     return owners;
   } finally { restartManager.symbols.RmEndSession(handle); }
+}
+
+/** `windowsFileUsers` on a file thread, for the callers that wait for it. */
+export type WindowsFileUsersOperation = FileOperation<"windows-file-users", { readonly paths: string[] }, { pid: number; started: bigint }[] | null>;
+
+declare module "./file-pool.ts" {
+  interface FileOperations {
+    "windows-file-users": WindowsFileUsersOperation;
+  }
+}
+
+/**
+ * A query takes 0.2 to 1.5 s on a busy PC and cannot be interrupted, so it never runs on the thread that answers every other
+ * request and terminal (the file threads, file-pool.ts). A thread that does not answer in time is no answer: null.
+ */
+export async function windowsFileUsersAsync(paths: readonly string[]): Promise<{ pid: number; started: bigint }[] | null> {
+  if (!paths.length) return [];
+  try { return await fileTask({ op: "windows-file-users", paths: [...paths] }); }
+  catch (error) { if (error instanceof FileBusyError) return null; throw error; }
 }

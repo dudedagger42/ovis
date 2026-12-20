@@ -1,7 +1,8 @@
-import { lstatSync, opendirSync, realpathSync } from "node:fs";
+import { lstatSync, opendirSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { windowsFileUsers } from "./windows-restart-manager.ts";
+import { windowsFileUsersAsync } from "./windows-restart-manager.ts";
+import type { windowsFileUsers } from "./windows-restart-manager.ts";
 
 /**
  * The one transcript a pane's agent holds open on Windows, proved through the Restart Manager: Windows has no /proc to
@@ -47,6 +48,8 @@ function fileId(path: string): string | null {
 }
 
 type Holder = NonNullable<ReturnType<typeof windowsFileUsers>>[number];
+/** Who holds these files: from the file threads, or (tests) a function that answers at once. */
+export type HolderQuery = (paths: readonly string[]) => ReturnType<typeof windowsFileUsers> | Promise<ReturnType<typeof windowsFileUsers>>;
 type Proof = { readonly name: string; readonly id: string; readonly users: readonly Holder[] };
 function sameHolders(expected: readonly Holder[], current: readonly Holder[] | null): boolean {
   return current !== null && current.length === expected.length && expected.every(user =>
@@ -70,7 +73,7 @@ export function forgetWindowsHeldFile(key?: string): void {
  * PID, not the pane's process. Only an exclusive, unambiguous session can be returned.
  */
 export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[], askedAt: number | undefined, key: string | undefined,
-  holders = windowsFileUsers, expectedStarts?: ReadonlyMap<number, number>): Promise<HeldFile | null> {
+  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>): Promise<HeldFile | null> {
   const hint = key === undefined ? undefined : proofHints.get(key)?.proof;
   const slot: { proof?: Proof } = {};
   if (key !== undefined) {
@@ -87,9 +90,9 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
   const found = new Map<string, { id: string; pids: number[] }>();
   const deadline = performance.now() + HELD_FILE_MS;
   let queries = 0;
-  function owners(paths: string[], exclusive = false) {
+  async function owners(paths: string[], exclusive = false) {
     if (++queries > 64 || performance.now() >= deadline) return null;
-    const raw = holders(paths);
+    const raw = await holders(paths);
     if (!raw) return null;
     if (exclusive && raw.some(user => user.pid !== process.pid && !pids.includes(user.pid))) return [];
     const matched = raw.filter(user => pids.includes(user.pid));
@@ -110,7 +113,7 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     await setImmediate();
     const one = paths.length === 1 ? paths[0] : undefined;
     const id = one === undefined ? null : fileId(one);
-    const held = known && one === undefined ? [{}] : owners(paths, one !== undefined);
+    const held = known && one === undefined ? [{}] : await owners(paths, one !== undefined);
     if (held === null) return { ok: false, none: false };
     if (!held.length) return { ok: true, none: true };
     if (one !== undefined) {
@@ -132,7 +135,7 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     // Recompute the candidate universe and newest-1024 membership: opening an existing
     // transcript need not change any directory mtime, and a file write can change the ranking.
     if (hint && paths.includes(hint.name) && hint.users.every(user => pids.includes(user.pid)) && fileId(hint.name) === hint.id) {
-      const confirmed = owners([hint.name], true);
+      const confirmed = await owners([hint.name], true);
       // A failed hint lookup is not a failed proof: the full scan may find a different file.
       if (confirmed !== null && fileId(hint.name) !== hint.id) return null;
       if (sameHolders(hint.users, confirmed)) proof = hint;
@@ -143,7 +146,7 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
       const match = found.entries().next().value;
       if (!match) return null;
       const [name, { id, pids: heldBy }] = match;
-      const confirmed = owners([name], true);
+      const confirmed = await owners([name], true);
       if (!confirmed || !heldBy.every(pid => confirmed.some(user => user.pid === pid)) || fileId(name) !== id) return null;
       proof = { name, id, users: confirmed.filter(user => heldBy.includes(user.pid)) };
     }
@@ -152,11 +155,11 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     // also of a file older than the newest 1024 (asked in batches of that size).
     const others = [...paths.filter(path => path !== name), ...store.rest];
     for (let at = 0; at < others.length; at += 1024) {
-      if (owners(others.slice(at, at + 1024))?.length !== 0) return null;
+      if ((await owners(others.slice(at, at + 1024)))?.length !== 0) return null;
     }
     // The positive probe, warm or cold, preceded exclusion; the file may no longer have its exclusive holder (a /new or
     // a resume let go of it meanwhile).
-    if (!sameHolders(users, owners([name], true))) return null;
+    if (!sameHolders(users, await owners([name], true))) return null;
     if (fileId(name) !== id) return null;
     if (key !== undefined && proofHints.get(key) === slot) slot.proof = proof;
     return { name, id, pids: users.map(user => user.pid) };
@@ -169,16 +172,16 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
  * Null when a holder cannot be proved (a reused PID, a start time other than `expectedStarts`'s, no Restart Manager) or there are over 16.
  */
 export async function windowsHeldAmong(layout: HeldLayout, pids: readonly number[], askedAt: number | undefined,
-  holders = windowsFileUsers, expectedStarts?: ReadonlyMap<number, number>): Promise<string[] | null> {
+  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>): Promise<string[] | null> {
   if (askedAt === undefined || pids.length === 0) return null;
   const before = BigInt(askedAt + 11_644_473_600_000) * 10_000n;
   const births = new Map<number, bigint>();
   const found: string[] = [];
   const deadline = performance.now() + HELD_FILE_MS;
   let queries = 0;
-  function mine(paths: string[]): boolean | null {
+  async function mine(paths: string[]): Promise<boolean | null> {
     if (++queries > 64 || performance.now() >= deadline) return null;
-    const raw = holders(paths);
+    const raw = await holders(paths);
     if (!raw) return null;
     for (const { pid, started } of raw.filter(user => pids.includes(user.pid))) {
       const sampled = births.get(pid);
@@ -193,7 +196,7 @@ export async function windowsHeldAmong(layout: HeldLayout, pids: readonly number
   async function scan(paths: string[]): Promise<boolean> {
     if (!paths.length) return true;
     await setImmediate();
-    const held = mine(paths);
+    const held = await mine(paths);
     if (held === null) return false;
     if (!held) return true;
     if (paths.length === 1) {
@@ -234,12 +237,12 @@ export function heldSignature(name: string, sessions: string): string {
  * `expectedStarts` says) and by no process besides them and this one. One query for the one file, no search.
  */
 export async function windowsStillHeld(name: string, id: string, pids: readonly number[], askedAt: number | undefined,
-  holders = windowsFileUsers, expectedStarts?: ReadonlyMap<number, number>): Promise<boolean> {
+  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>): Promise<boolean> {
   if (askedAt === undefined) return false;
   try {
     if (fileId(name) !== id) return false;
     await setImmediate();
-    const users = holders([name]);
+    const users = await holders([name]);
     if (!users || users.some(user => user.pid !== process.pid && !pids.includes(user.pid))) return false;
     const mine = users.filter(user => pids.includes(user.pid));
     const before = BigInt(askedAt + 11_644_473_600_000) * 10_000n;
@@ -247,4 +250,22 @@ export async function windowsStillHeld(name: string, id: string, pids: readonly 
       || (expectedStarts?.has(pid) && Number(started / 10_000n - 11_644_473_600_000n) !== expectedStarts.get(pid)))) return false;
     return fileId(name) === id;
   } catch { return false; }
+}
+
+/**
+ * What changes when a rollout is created anywhere in `sessions`: the modification times of its newest year, month and day
+ * folders (Codex files a rollout under the day it starts). "" when they cannot be read.
+ */
+export function storeSignature(sessions: string): string {
+  try {
+    const stops: number[] = [lstatSync(sessions).mtimeMs];
+    let folder = sessions;
+    for (let level = 0; level < 3; level++) {
+      const newest = readdirSync(folder).filter(name => /^\d+$/.test(name)).sort().at(-1);
+      if (newest === undefined) break;
+      folder = join(folder, newest);
+      stops.push(lstatSync(folder).mtimeMs);
+    }
+    return stops.join(",");
+  } catch { return ""; }
 }
