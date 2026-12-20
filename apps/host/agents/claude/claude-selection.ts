@@ -74,8 +74,41 @@ export function claudeWriteTarget(paneId: string, selection: string | undefined)
   return { current, confirm };
 }
 
-export function claudePaneTarget(pane: Pick<PaneInfo, "pane_id" | "agent" | "agent_session">) {
+/** The one Claude process each pane's pre-session dialog was last confirmed against (claudePendingTarget). */
+const pendingPins = new Map<string, number>();
+
+/**
+ * A key target for a dialog Claude draws before it has a session: the folder-trust check on a new folder. Claude
+ * writes its PID record (the only way a session is named, claudeForegroundSession) after that dialog, so until then no
+ * session can be pinned and claudeWriteTarget refuses every answer. The pane's one Claude process stands in: each
+ * confirm re-reads the foreground, refuses when it is not exactly that process, and refuses once the process has
+ * named a session (the session's own target takes over then).
+ */
+export function claudePendingTarget(paneId: string) {
+  const current = (): boolean => pendingPins.has(paneId);
+  const confirm = async (dialog?: () => Promise<boolean>): Promise<boolean> => {
+    const only = async (): Promise<number | null> => {
+      const front = await claudeProcesses(paneId).catch(() => []);
+      if (front.length !== 1 || await claudeForegroundSession(front).catch(() => null) !== null) return null;
+      return front[0]!.pid;
+    };
+    const pid = await only();
+    const pinned = pendingPins.get(paneId);
+    if (pid === null || (pinned !== undefined && pinned !== pid)) {
+      pendingPins.delete(paneId);
+      return false;
+    }
+    pendingPins.set(paneId, pid);
+    if (!dialog) return true;
+    if (!await dialog() || !current()) return false;
+    return await only() === pid && current() && await dialog() && current();
+  };
+  return { current, confirm };
+}
+
+export function claudePaneTarget(pane: Pick<PaneInfo, "pane_id" | "agent" | "agent_session">, preSession = false) {
   if (!localClaude(pane.agent)) return undefined;
   const session = pane.agent_session;
+  if (preSession && session?.source !== OVIS_CLAUDE_SOURCE) return claudePendingTarget(pane.pane_id);
   return claudeWriteTarget(pane.pane_id, session?.source === OVIS_CLAUDE_SOURCE ? session.selection : undefined);
 }

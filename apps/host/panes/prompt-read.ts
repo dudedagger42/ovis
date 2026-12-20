@@ -96,7 +96,9 @@ function claudeInputBoxEndsScreen(screen: string): boolean {
 
 // A live OmO call can own the prompt in a pane herdr labels Claude.
 export function claudeCardTarget(pane: HerdrPane, prompt: InteractivePrompt | null) {
-  return prompt && parsedByPublicPrompt.get(prompt)?.omoQuestion ? undefined : claudePaneTarget(pane);
+  const parsed = prompt ? parsedByPublicPrompt.get(prompt) : undefined;
+  // the folder-trust check comes before any session exists: its pane has none to pin (claudePendingTarget)
+  return parsed?.omoQuestion ? undefined : claudePaneTarget(pane, parsed?.responder === "claude-confirm");
 }
 
 export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string | undefined; stale?: boolean; inputUnverified?: true | undefined; agyTarget?: string | undefined }> {

@@ -8,10 +8,11 @@ import type { ApprovalHub } from "../approvals/hub.ts";
 import * as pi from "../agents/pi/pi.ts";
 import * as herdr from "../herdr/client.ts";
 import { claudeQueue } from "../core/claude-queue.fake.ts";
-import { parseInteractivePrompt, readPrompt, withHeldPermission } from "./prompt-read.ts";
+import { claudeCardTarget, parseInteractivePrompt, readPrompt, withHeldPermission } from "./prompt-read.ts";
 import { answerPrompt } from "./prompt-answer.ts";
 import { claudeTranscriptPath } from "../agents/claude/transcript-claude.ts";
-import { claudeGeneration, claudeObservationEpoch, claudeWriteTarget, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
+import * as claudeSessions from "../agents/claude/claude-sessions.ts";
+import { claudeGeneration, claudeObservationEpoch, claudePendingTarget, claudeWriteTarget, foregroundChoice, forgetAbsentClaudePanes, selectedClaudePane } from "../agents/claude/claude-selection.ts";
 
 const pane = "claude-selection";
 const original = crypto.randomUUID();
@@ -840,5 +841,58 @@ describe.skipIf(process.platform !== "linux")("foreground Claude selection", () 
     const afterSweep = await post;
     expect(afterSweep.agent_session?.value).toBe(original);
     expect(afterSweep.agent_session?.selection).toBeDefined();
+  });
+});
+
+// Claude's folder-trust check comes before it writes its PID record, so no session can be pinned for it: the pane's one
+// Claude process is, and only while it has named no session
+describe("pre-session Claude target", () => {
+  let current = "claude-pending";
+  const paneId = "claude-pending";
+  const processes = (...pids: number[]) => spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+    pane_id: current, foreground_processes: pids.map((pid) => ({ pid, name: "claude", argv: ["claude"] })),
+  });
+  afterEach(() => mock.restore());
+
+  it("confirms the pane's one Claude with no session, and refuses another process or a named session", async () => {
+    spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
+    processes(4101);
+    const target = claudePendingTarget(paneId);
+    expect(target.current()).toBe(false);
+    expect(await target.confirm(async () => true)).toBe(true);
+    expect(target.current()).toBe(true);
+    processes(4102);
+    expect(await target.confirm()).toBe(false);
+    expect(target.current()).toBe(false);
+    processes(4102, 4103);
+    expect(await target.confirm()).toBe(false);
+    processes(4102);
+    expect(await target.confirm()).toBe(true);
+    mock.restore();
+    processes(4102);
+    spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(crypto.randomUUID());
+    expect(await target.confirm()).toBe(false);
+    expect(target.current()).toBe(false);
+  });
+
+  it("refuses when the dialog no longer matches", async () => {
+    spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
+    processes(4201);
+    expect(await claudePendingTarget(paneId).confirm(async () => false)).toBe(false);
+  });
+
+  it("is the target of the folder-trust card as Claude Code draws it on Windows, and of no other card", async () => {
+    const trust = `${"─".repeat(60)}\r\n Trust this folder?\r\n\r\n B:\\Claude\\scratch-claude\r\n\r\n Files here can run code without asking. Learn more\r\n\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n\r\n enter to confirm · esc to cancel\r\n`;
+    current = "claude-pending-card";
+    const card = parseInteractivePrompt("claude", trust);
+    expect(card).toMatchObject({ title: "Trust this folder?", options: [{ label: "No, exit" }, { label: "Yes, I trust this folder" }] });
+    spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
+    processes(4301);
+    const info = { pane_id: current, agent: "claude", agent_session: null } as never;
+    const target = claudeCardTarget(info, card);
+    expect(await target!.confirm()).toBe(true);
+    expect(claudeCardTarget(info, card)!.current()).toBe(true);
+    const approval = parseInteractivePrompt("claude", ` Bash command\n   touch made.txt\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n Esc to cancel\n`);
+    expect(await claudeCardTarget(info, approval)!.confirm()).toBe(false);
   });
 });
