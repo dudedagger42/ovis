@@ -9,7 +9,7 @@ import { ConversationReadPending, type FileIdentity, openBound, readBound } from
 import { paneRead, sessionSnapshot, type ProcessInfo } from "../../herdr/client.ts";
 import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
-import { windowsHeldAmong, windowsHeldFile } from "../../platform/windows-held-file.ts";
+import { heldSignature, windowsHeldAmong, windowsHeldFile, windowsStillHeld } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
@@ -1083,8 +1083,31 @@ export type CodexTranscript = { path: string; how: "served" | "held" | "inferred
  */
 export async function codexTranscriptPath(paneId: string, cwd: string, home = defaultCodexHome(), panes?: HerdrPane[], homeUnplaced = false, homeFromEarlierRead = false,
   proofs?: Map<string, string>): Promise<CodexTranscript | null> {
-  return retriedWithoutTip((tipless, read) => transcriptPathAs(tipless, read, paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, proofs));
+  // one read per pane at a time: the polls and ticks that ask while one runs wait for it, and share its answer and proofs
+  const key = [paneId, cwd, home, homeUnplaced, homeFromEarlierRead].join("\0");
+  let flight = readsInFlight.get(key);
+  if (flight === undefined) {
+    const mine = new Map<string, string>();
+    const started = retriedWithoutTip((tipless, read) => transcriptPathAs(tipless, read, paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, mine))
+      .then((found) => ({ found, proofs: mine }));
+    flight = started;
+    readsInFlight.set(key, started);
+    void started.then(() => readsInFlight.delete(key), () => readsInFlight.delete(key));
+  }
+  const { found, proofs: given } = await flight;
+  if (proofs !== undefined) for (const [path, identity] of given) proofs.set(path, identity);
+  return found;
 }
+
+const readsInFlight = new Map<string, Promise<{ found: CodexTranscript | null; proofs: Map<string, string> }>>();
+
+/**
+ * A Windows pane's rollout as the Restart Manager proved it held, kept so a repeat read need not search again: it stands while
+ * the pane's processes are the same, the file is the same, no rollout has been created under the store since, and (every
+ * few seconds) one query of the one file still names the same holders.
+ */
+const WARM_HELD_MS = 5000;
+const warmHeld = new Map<string, { processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
 
 /**
  * Which of `among` the pane shows, by its screen: the conversations a server holds are all the screen may show, each
@@ -1119,6 +1142,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   if (panes !== undefined) {
     const open = new Set(panes.map((pane) => pane.pane_id));
     for (const pane of [...boundRollouts.keys()]) if (!open.has(pane)) boundRollouts.delete(pane);
+    for (const pane of [...warmHeld.keys()]) if (!open.has(pane)) warmHeld.delete(pane);
     for (const key of [...lookupAnswers.keys()]) if (!open.has(key.slice(key.indexOf("\0") + 1))) lookupAnswers.delete(key);
   }
   // before the processes are read: a holder the Restart Manager says started after it is a reused pid, no Codex of the pane
@@ -1137,11 +1161,25 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     const starts = new Map<number, number>();
     for (const { pid, started } of codexProcesses) if (started !== undefined) starts.set(pid, started);
     const layout = { sessions: join(home, "sessions"), depth: 4 };
+    const warm = warmHeld.get(paneId);
+    if (warm !== undefined) {
+      const still = warm.processes === processes && warm.home === home && warm.sig !== "" && heldSignature(warm.name, layout.sessions) === warm.sig
+        && (Date.now() - warm.at < WARM_HELD_MS || await windowsStillHeld(warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts));
+      if (still && (await codexProcessesOf(paneId)).key === processes) {
+        warm.at = Date.now();
+        proofs?.set(warm.path, warm.id);
+        return { path: warm.path, how: "held" };
+      }
+      warmHeld.delete(paneId);
+    }
     const held = await windowsHeldFile(layout, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
       proofs?.set(path, held.id);
+      warmHeld.delete(paneId);
+      warmHeld.set(paneId, { processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
+      if (warmHeld.size > 64) warmHeld.delete(warmHeld.keys().next().value!);
       return { path, how: "held" };
     }
     // Codex 0.179 runs conversations in a managed app server child of the TUI, which holds their rollouts. It may serve

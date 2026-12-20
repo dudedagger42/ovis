@@ -1,5 +1,5 @@
 import { lstatSync, opendirSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { windowsFileUsers } from "./windows-restart-manager.ts";
 
@@ -211,4 +211,40 @@ export async function windowsHeldAmong(layout: HeldLayout, pids: readonly number
     if (!store || !await scan(store.recent)) return null;
     return found.sort();
   } catch { return null; }
+}
+
+/**
+ * What changes when a rollout is created under `sessions`: the modification times of the folders from the file's own up to
+ * `sessions` (a new file, the first of a day or of a month, moves the one it joins). A cheap reread's evidence that no
+ * other file has taken the pane's place; "" when a folder cannot be read.
+ */
+export function heldSignature(name: string, sessions: string): string {
+  try {
+    const stops: number[] = [];
+    for (let folder = dirname(name); ; folder = dirname(folder)) {
+      stops.push(lstatSync(folder).mtimeMs);
+      if (folder === sessions || dirname(folder) === folder || stops.length > 8) break;
+    }
+    return stops.join(",");
+  } catch { return ""; }
+}
+
+/**
+ * Whether `name`, proved held by `pids` (file id `id`) earlier, still is: the same file, now open in these processes (born when
+ * `expectedStarts` says) and by no process besides them and this one. One query for the one file, no search.
+ */
+export async function windowsStillHeld(name: string, id: string, pids: readonly number[], askedAt: number | undefined,
+  holders = windowsFileUsers, expectedStarts?: ReadonlyMap<number, number>): Promise<boolean> {
+  if (askedAt === undefined) return false;
+  try {
+    if (fileId(name) !== id) return false;
+    await setImmediate();
+    const users = holders([name]);
+    if (!users || users.some(user => user.pid !== process.pid && !pids.includes(user.pid))) return false;
+    const mine = users.filter(user => pids.includes(user.pid));
+    const before = BigInt(askedAt + 11_644_473_600_000) * 10_000n;
+    if (mine.length === 0 || mine.some(({ pid, started }) => started <= 0n || started >= before
+      || (expectedStarts?.has(pid) && Number(started / 10_000n - 11_644_473_600_000n) !== expectedStarts.get(pid)))) return false;
+    return fileId(name) === id;
+  } catch { return false; }
 }
