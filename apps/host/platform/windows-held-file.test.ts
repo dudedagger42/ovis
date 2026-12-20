@@ -5,7 +5,7 @@ import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import { ompTranscriptPath } from "../panes/transcript-paths.ts";
 import { ompHeldOpen, ompPaneRoute, ompRouteTranscript, windowsOmpHeld, type OmpRoute } from "../agents/omp/omp.ts";
-import { forgetWindowsHeldFile, windowsHeldFile } from "./windows-held-file.ts";
+import { forgetWindowsHeldFile, windowsHeldFile, windowsStillHeld } from "./windows-held-file.ts";
 import type { ProcessRow } from "./windows-processes.ts";
 
 type Holders = NonNullable<Parameters<typeof windowsOmpHeld>[1]>;
@@ -263,6 +263,26 @@ describe("Windows held-file search cost", () => {
       expect(found?.name).toBe(mine);
       // a search that asks about both halves of every positive batch needs two more queries per halving
       expect(queries).toBeLessThanOrEqual(9);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("Windows held-file recheck", () => {
+  it("holds a file only while no other transcript is held by the same processes", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-still-")));
+    try {
+      const mine = join(root, "rollout-a.jsonl");
+      const resumed = join(root, "rollout-b.jsonl");
+      writeFileSync(mine, "{}");
+      writeFileSync(resumed, "{}");
+      const id = (await windowsHeldFile({ sessions: root, depth: 1 }, [process.pid + 1], Date.now(), undefined,
+        (paths) => paths.includes(mine) ? [{ pid: process.pid + 1, started: 1n }] : []))!.id;
+      const owner = { pid: process.pid + 1, started: 1n };
+      const layout = { sessions: root, depth: 1 };
+      expect(await windowsStillHeld(layout, mine, id, [owner.pid], Date.now(), (paths) => paths.includes(mine) ? [owner] : [])).toBe(true);
+      // the same process holds another one now: the conversation moved, so the old binding is not proved
+      expect(await windowsStillHeld(layout, mine, id, [owner.pid], Date.now(), (paths) => paths.length === 1 && paths[0] === mine || paths.includes(resumed) ? [owner] : [])).toBe(false);
+      expect(await windowsStillHeld(layout, mine, id, [owner.pid], Date.now(), () => [])).toBe(false);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

@@ -184,13 +184,16 @@ function runTask(task: PoolTask, signal?: AbortSignal, onRun?: () => void): Prom
   });
 }
 
-const BACKGROUND_OPS: ReadonlySet<FileOpName> = new Set(["commands", "claude-tasks", "documents", "letta-output"]);
+const BACKGROUND_OPS: ReadonlySet<FileOpName> = new Set(["commands", "claude-tasks", "documents", "letta-output", "windows-file-users"]);
+/** Restart Manager queries at once: each takes up to seconds on a busy PC, and a pane per Codex would otherwise hold every thread. */
+const RESTART_MANAGER_THREADS = 2;
 
 function mayRun(task: PoolTask): boolean {
   if (!BACKGROUND_OPS.has(task.op)) return true;
   let background = 0;
   let documents = 0;
   let letta = 0;
+  let restartManager = 0;
   let scanning = 0;
   let taskScanning = 0;
   for (const thread of threads) {
@@ -199,6 +202,7 @@ function mayRun(task: PoolTask): boolean {
     background += 1;
     if (op === "documents") documents += 1;
     else if (op === "letta-output") letta += 1;
+    else if (op === "windows-file-users") restartManager += 1;
     else if (op === "commands" || op === "claude-tasks") {
       scanning += 1;
       if (op === "claude-tasks") taskScanning += 1;
@@ -209,6 +213,7 @@ function mayRun(task: PoolTask): boolean {
   if (options.workers >= 2 && background >= options.workers - 1) return false;
   if (task.op === "documents") return documents === 0;
   if (task.op === "letta-output") return letta === 0;
+  if (task.op === "windows-file-users") return restartManager < RESTART_MANAGER_THREADS;
   return scanning < options.scans && (task.op !== "claude-tasks" || taskScanning < options.taskScans);
 }
 

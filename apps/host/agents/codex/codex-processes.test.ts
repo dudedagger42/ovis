@@ -709,7 +709,8 @@ it.each([
   using _agent = spyOn(herdr, "agentGet").mockResolvedValue(pane);
   using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, shell_pid: 1001, foreground_processes: [launcher] });
   using _read = spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text: shown, format: "text", source: "recent", truncated: false });
-  const servers = (files: readonly string[]) => files.some((file) => file === mine || file === peer) ? [{ pid: 1005, started: born(140) }] : [];
+  let queries = 0;
+  const servers = (files: readonly string[]) => (queries++, files).some((file) => file === mine || file === peer) ? [{ pid: 1005, started: born(140) }] : [];
   using _table = spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows);
   using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
   using _users = spyOn(restartManager, "windowsFileUsers").mockImplementation(servers);
@@ -719,6 +720,10 @@ it.each([
   try {
     expect((await resolveHow())?.how ?? null).toBe(how);
     if (how !== null) expect((await resolveHow())?.path).toBe(mine);
+    // read again within the cached search, the holder is still asked after the screen match: what it holds may have changed
+    const asked = queries;
+    await resolveHow();
+    if (how !== null) expect(queries).toBeGreaterThan(asked);
   } finally {
     windows.forgetWindowsProcessTable();
     Object.defineProperty(process, "platform", { value: platform });
@@ -773,6 +778,24 @@ it("rereads a Windows Codex rollout it proved held without asking the Restart Ma
     // asked again: the same file, the same holders, nothing created since
     expect(await resolveHow()).toEqual({ path: held, how: "held" });
     expect(queries).toBe(proving);
+    // hits do not renew the proof's age: past 5 s the one that follows asks about the file and the others, and only that renews it
+    const realNow = Date.now.bind(Date);
+    let skew = 4_000;
+    using _clock = spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    expect(await resolveHow()).toEqual({ path: held, how: "held" });
+    expect(queries).toBe(proving);
+    skew = 6_000;
+    expect(await resolveHow()).toEqual({ path: held, how: "held" });
+    const rechecked = queries;
+    expect(rechecked).toBeGreaterThan(proving);
+    skew = 8_000;
+    await resolveHow();
+    expect(queries).toBe(rechecked);
+    // a full proof is made again every minute
+    skew = 70_000;
+    await resolveHow();
+    expect(queries).toBeGreaterThan(rechecked);
+    skew = 0;
     // a rollout created under the store is not the pane's to take for granted
     writeFileSync(join(dated, `rollout-2026-12-02T22-40-00-${thread.slice(0, -1)}2.jsonl`), "{}");
     utimesSync(dated, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));

@@ -234,9 +234,9 @@ export function heldSignature(name: string, sessions: string): string {
 
 /**
  * Whether `name`, proved held by `pids` (file id `id`) earlier, still is: the same file, now open in these processes (born when
- * `expectedStarts` says) and by no process besides them and this one. One query for the one file, no search.
+ * `expectedStarts` says) and by no process besides them and this one, and that no other transcript is held by them. Two queries, no search.
  */
-export async function windowsStillHeld(name: string, id: string, pids: readonly number[], askedAt: number | undefined,
+export async function windowsStillHeld(layout: HeldLayout, name: string, id: string, pids: readonly number[], askedAt: number | undefined,
   holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>): Promise<boolean> {
   if (askedAt === undefined) return false;
   try {
@@ -248,6 +248,14 @@ export async function windowsStillHeld(name: string, id: string, pids: readonly 
     const before = BigInt(askedAt + 11_644_473_600_000) * 10_000n;
     if (mine.length === 0 || mine.some(({ pid, started }) => started <= 0n || started >= before
       || (expectedStarts?.has(pid) && Number(started / 10_000n - 11_644_473_600_000n) !== expectedStarts.get(pid)))) return false;
+    // a conversation resumed in the same process leaves this file held and opens another: none of the others may be the pane's
+    const store = candidates(layout);
+    if (!store) return false;
+    const others = [...store.recent, ...store.rest].filter(path => path !== name);
+    for (let at = 0; at < others.length; at += 1024) {
+      const held = await holders(others.slice(at, at + 1024));
+      if (held === null || held.some(user => pids.includes(user.pid))) return false;
+    }
     return fileId(name) === id;
   } catch { return false; }
 }

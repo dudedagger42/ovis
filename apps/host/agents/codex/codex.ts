@@ -1113,8 +1113,9 @@ const WARM_HELD_MS = 5000;
  * the store; `among` is what the server held then (null: nothing).
  */
 const UNPROVED_MS = 30_000;
-const unprovedHeld = new Map<string, { processes: string; home: string; sig: string; at: number; among: string[] | null }>();
-const warmHeld = new Map<string, { processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
+const unprovedHeld = new Map<string, { processes: string; home: string; sig: string; at: number; among: string[] | null; serverPids: number[]; serverStarts: Map<number, number> }>();
+const WARM_HELD_PROOF_MS = 60_000;
+const warmHeld = new Map<string, { proved: number; processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
 
 /**
  * Which of `among` the pane shows, by its screen: the conversations a server holds are all the screen may show, each
@@ -1171,10 +1172,13 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     const layout = { sessions: join(home, "sessions"), depth: 4 };
     const warm = warmHeld.get(paneId);
     if (warm !== undefined) {
+      // a hit does not renew `at`: only a recheck that ran and passed does, so the polls of a chat cannot keep it from running
+      const fresh = Date.now() - warm.at < WARM_HELD_MS;
       const still = warm.processes === processes && warm.home === home && warm.sig !== "" && heldSignature(warm.name, layout.sessions) === warm.sig
-        && (Date.now() - warm.at < WARM_HELD_MS || await windowsStillHeld(warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts));
+        && Date.now() - warm.proved < WARM_HELD_PROOF_MS
+        && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts));
       if (still && (await codexProcessesOf(paneId)).key === processes) {
-        warm.at = Date.now();
+        if (!fresh) warm.at = Date.now();
         proofs?.set(warm.path, warm.id);
         return { path: warm.path, how: "held" };
       }
@@ -1191,7 +1195,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       proofs?.set(path, held.id);
       unprovedHeld.delete(paneId);
       warmHeld.delete(paneId);
-      warmHeld.set(paneId, { processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
+      warmHeld.set(paneId, { proved: Date.now(), processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
       if (warmHeld.size > 64) warmHeld.delete(warmHeld.keys().next().value!);
       return { path, how: "held" };
     }
@@ -1199,8 +1203,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     // other clients too (a closed pane's thread, an exec, a --remote TUI), so what it holds proves nothing alone: the
     // screen picks among them, as it does among the conversations a server tells.
     let among: string[] | null = known !== undefined ? known.among : null;
-    let serverPids: number[] = [];
-    let serverStarts = new Map<number, number>();
+    let serverPids: number[] = known?.serverPids ?? [];
+    let serverStarts = known?.serverStarts ?? new Map<number, number>();
     if (known === undefined) {
       const servers = await windowsAppServers(codexProcesses).catch(() => []);
       serverStarts = new Map(servers.map(({ pid, started }) => [pid, started] as const));
@@ -1208,14 +1212,15 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       if (servers.length > 0) among = await windowsHeldAmong(layout, serverPids, askedAt, undefined, serverStarts);
       if (storeSig !== "") {
         unprovedHeld.delete(paneId);
-        unprovedHeld.set(paneId, { processes, home, sig: storeSig, at: Date.now(), among: among !== null && among.length > 0 ? among : null });
+        unprovedHeld.set(paneId, { processes, home, sig: storeSig, at: Date.now(), among: among !== null && among.length > 0 ? among : null, serverPids, serverStarts });
         if (unprovedHeld.size > 64) unprovedHeld.delete(unprovedHeld.keys().next().value!);
       }
     }
     if (among !== null && among.length > 0) {
+      // the cached names only say what to weigh: that the server still holds exactly these is asked live, after the screen match
       const names = among;
       return (await codexProcessesOf(paneId)).key === processes
-        ? inferredAmong(paneId, names, home, async () => known !== undefined ? names : windowsHeldAmong(layout, serverPids, Date.now(), undefined, serverStarts))
+        ? inferredAmong(paneId, names, home, () => windowsHeldAmong(layout, serverPids, Date.now(), undefined, serverStarts))
         : null;
     }
   }
