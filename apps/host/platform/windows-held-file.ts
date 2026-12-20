@@ -153,3 +153,53 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     return { name, id, pids: users.map(user => user.pid) };
   } catch { return null; } // Missing directory, vanished file, or unavailable Restart Manager.
 }
+
+/**
+ * Every transcript of the newest 1024 that these processes hold open and no other process does, for a holder that serves
+ * several clients (Codex's managed app server): which of them a pane shows is not the Restart Manager's to say.
+ * Null when a holder cannot be proved (a reused PID, a start time other than `expectedStarts`'s, no Restart Manager) or there are over 16.
+ */
+export async function windowsHeldAmong(layout: HeldLayout, pids: readonly number[], askedAt: number | undefined,
+  holders = windowsFileUsers, expectedStarts?: ReadonlyMap<number, number>): Promise<string[] | null> {
+  if (askedAt === undefined || pids.length === 0) return null;
+  const before = BigInt(askedAt + 11_644_473_600_000) * 10_000n;
+  const births = new Map<number, bigint>();
+  const found: string[] = [];
+  const deadline = performance.now() + 3000;
+  let queries = 0;
+  function mine(paths: string[]): boolean | null {
+    if (++queries > 64 || performance.now() >= deadline) return null;
+    const raw = holders(paths);
+    if (!raw) return null;
+    for (const { pid, started } of raw.filter(user => pids.includes(user.pid))) {
+      const sampled = births.get(pid);
+      if (started <= 0n || started >= before || (sampled !== undefined && sampled !== started)) return null;
+      const expected = expectedStarts?.get(pid);
+      if (expected !== undefined && Number(started / 10_000n - 11_644_473_600_000n) !== expected) return null;
+      births.set(pid, started);
+    }
+    if (paths.length === 1 && raw.some(user => user.pid !== process.pid && !pids.includes(user.pid))) return false;
+    return raw.some(user => pids.includes(user.pid));
+  }
+  async function scan(paths: string[]): Promise<boolean> {
+    if (!paths.length) return true;
+    await setImmediate();
+    const held = mine(paths);
+    if (held === null) return false;
+    if (!held) return true;
+    if (paths.length === 1) {
+      const path = paths[0]!;
+      const id = fileId(path);
+      if (id === null) return false;
+      found.push(path);
+      return found.length <= 16;
+    }
+    const half = Math.ceil(paths.length / 2);
+    return await scan(paths.slice(0, half)) && await scan(paths.slice(half));
+  }
+  try {
+    const store = candidates(layout);
+    if (!store || !await scan(store.recent)) return null;
+    return found.sort();
+  } catch { return null; }
+}

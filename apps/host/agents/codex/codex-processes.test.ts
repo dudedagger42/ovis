@@ -25,7 +25,7 @@ import { paneConversation } from "../../panes/conversation.ts";
 import { handlePromptRequest } from "../../panes/prompt.ts";
 import { paneTranscript } from "../../panes/transcript-paths.ts";
 import { limitCodexHistoryForTests } from "./codex-held-threads.ts";
-import { codexProcessesOf, windowsShellCodex } from "./codex-processes.ts";
+import { codexProcessesOf, windowsAppServers, windowsShellCodex } from "./codex-processes.ts";
 import { asCodexTitle } from "./codex-titles.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 
@@ -656,6 +656,80 @@ it("adds the native Codex an npm launcher runs when herdr names the launcher alo
   // an unreadable table leaves the launcher, which holds nothing; other platforms are not asked
   expect((await codexProcessesOf("codex-pane", info, "win32", async () => [])).key).toBe("1003");
   expect((await codexProcessesOf("codex-pane", info, "darwin", async () => rows)).key).toBe("1003");
+});
+
+it("names the managed app server of the pane's own native Codex, and none that another Codex may share", async () => {
+  const server = "\"\\\\?\\C:\\codex\\packages\\app-server-daemon\\releases\\0.179.0\\bin\\codex.exe\" app-server --listen unix:// --managed-daemon";
+  const rows: ProcessRow[] = [
+    { pid: 1003, parent: 1001, path: "C:\\nodejs\\node.exe", commandLine: "node.exe codex.js", started: 120 },
+    { pid: 1004, parent: 1003, path: "C:\\npm\\codex.exe", commandLine: "C:\\npm\\codex.exe", started: 130 },
+    { pid: 1005, parent: 1004, path: "C:\\codex\\bin\\codex.exe", commandLine: server, started: 140 },
+    // the daemon's housekeeping loop and a pane that skips the daemon are no reason to refuse
+    { pid: 1006, parent: 1004, path: "C:\\codex\\bin\\codex.exe", commandLine: "codex.exe app-server daemon pid-update-loop", started: 141 },
+    { pid: 2003, parent: 2001, path: "C:\\nodejs\\node.exe", commandLine: "node.exe codex.js --no-daemon", started: 150 },
+    { pid: 2004, parent: 2003, path: "C:\\npm\\codex.exe", commandLine: "C:\\npm\\codex.exe --no-daemon", started: 160 },
+  ];
+  const natives = [{ pid: 1003, argv: ["node.exe", "codex.js"], started: 120 }, { pid: 1004, argv: ["C:\\npm\\codex.exe"], started: 130 }];
+  const started = (pid: number) => rows.find((row) => row.pid === pid)?.started;
+  expect(await windowsAppServers(natives, async () => rows, started)).toEqual([{ pid: 1005, started: 140 }]);
+  // another Codex TUI that may use the same daemon: nothing says which conversation is this pane's
+  const shared: ProcessRow[] = [...rows, { pid: 3004, parent: 3003, path: "C:\\npm\\codex.exe", commandLine: "C:\\npm\\codex.exe", started: 170 }];
+  expect(await windowsAppServers(natives, async () => shared, started)).toEqual([]);
+  // a server reborn under a reused number, a pane started --no-daemon, and no server at all
+  expect(await windowsAppServers(natives, async () => rows, (pid) => pid === 1005 ? 999 : started(pid))).toEqual([]);
+  expect(await windowsAppServers([{ pid: 2004, argv: ["C:\\npm\\codex.exe", "--no-daemon"], started: 160 }], async () => rows, started)).toEqual([]);
+  expect(await windowsAppServers(natives, async () => rows.filter((row) => row.pid !== 1005), started)).toEqual([]);
+});
+
+it.each([
+  ["a screen of its conversation", `OpenAI Codex (v0.179.0)\n\n› Show the notes\n\n• ${answer}\n\n› `, "inferred"],
+  ["a screen of none of them", "OpenAI Codex (v0.179.0)\n\n› /new\n\n› ", null],
+] as const)("takes what the managed app server holds only as a candidate the screen must match on Windows: %s", async (_name, shown, how) => {
+  const dated = join(home, "sessions", "2026", "12", "02");
+  mkdirSync(dated, { recursive: true });
+  const mine = join(dated, `rollout-2026-12-02T22-32-49-${thread}.jsonl`);
+  writeFileSync(mine, fs.readFileSync(path));
+  // another client's conversation the same daemon holds (a closed pane, an exec)
+  const other = "01a0c7a1-56d9-7e20-9f08-f7a2d973bc02";
+  const peer = join(dated, `rollout-2026-12-02T22-40-00-${other}.jsonl`);
+  writeFileSync(peer, [{ type: "session_meta", payload: { id: other, cwd: root } },
+    { type: "event_msg", payload: { type: "agent_message", message: "Another answer, of another client of the daemon, that this screen does not show." } }].map((entry) => JSON.stringify(entry)).join("\n"));
+  const launcher = { pid: 1003, name: "node.exe", argv: ["node.exe", "codex.js"] };
+  const rows = [
+    { pid: 1003, parent: 1001, path: "node.exe", commandLine: "node.exe codex.js", started: 120 },
+    { pid: 1004, parent: 1003, path: "codex.exe", commandLine: "codex.exe", started: 130 },
+    { pid: 1005, parent: 1004, path: "codex.exe", commandLine: "codex.exe app-server --listen unix:// --managed-daemon", started: 140 },
+  ];
+  const born = (started: number) => BigInt(started + 11_644_473_600_000) * 10_000n;
+  const pane = labelledSnapshot().panes[0]!;
+  using _agent = spyOn(herdr, "agentGet").mockResolvedValue(pane);
+  using _info = spyOn(herdr, "paneProcessInfo").mockResolvedValue({ pane_id: root, shell_pid: 1001, foreground_processes: [launcher] });
+  using _read = spyOn(herdr, "paneRead").mockResolvedValue({ ...pane, text: shown, format: "text", source: "recent", truncated: false });
+  const servers = (files: readonly string[]) => files.some((file) => file === mine || file === peer) ? [{ pid: 1005, started: born(140) }] : [];
+  using _table = spyOn(windows, "tryWindowsProcessTable").mockResolvedValue(rows);
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
+  using _users = spyOn(restartManager, "windowsFileUsers").mockImplementation(servers);
+  const platform = process.platform;
+  Object.defineProperty(process, "platform", { value: "win32" });
+  windows.forgetWindowsProcessTable();
+  try {
+    expect((await resolveHow())?.how ?? null).toBe(how);
+    if (how !== null) expect((await resolveHow())?.path).toBe(mine);
+  } finally {
+    windows.forgetWindowsProcessTable();
+    Object.defineProperty(process, "platform", { value: platform });
+  }
+});
+
+it("leaves the app servers of the shell's Codex out of its Codex processes", async () => {
+  const rows: ProcessRow[] = [
+    { pid: 1001, parent: 500, path: "pwsh.exe", commandLine: "pwsh.exe", started: 100 },
+    { pid: 1004, parent: 1001, path: "C:\\npm\\codex.exe", commandLine: "C:\\npm\\codex.exe", started: 130 },
+    { pid: 1005, parent: 1004, path: "C:\\codex\\bin\\codex.exe", commandLine: "codex.exe app-server --listen unix:// --managed-daemon", started: 140 },
+    { pid: 1006, parent: 1004, path: "C:\\codex\\bin\\codex.exe", commandLine: "codex.exe app-server daemon pid-update-loop", started: 141 },
+  ];
+  using _birth = spyOn(windows, "windowsProcessStarted").mockImplementation(pid => rows.find(row => row.pid === pid)?.started);
+  expect((await windowsShellCodex(1001, async () => rows))?.map((entry) => entry.pid)).toEqual([1004]);
 });
 
 it.each([

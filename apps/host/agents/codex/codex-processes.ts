@@ -14,7 +14,7 @@ import { codexUnixPeer } from "./codex-unix-peer.ts";
 import { codexLoopbackPeer, loopbackAddress } from "./codex-loopback-peer.ts";
 import { descriptorTargets, sameDescriptors, socketInodes } from "../../platform/unix-peer.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
-import { descendantProcesses, windowsProcessStarted, type ProcessRow } from "../../platform/windows-processes.ts";
+import { descendantProcesses, windowsArgv, windowsProcessStarted, type ProcessRow } from "../../platform/windows-processes.ts";
 import { heldThreadIds, WRITER_LOCK } from "./codex-held-threads.ts";
 import { windowsCodexCommand } from "./codex-resume-argv.ts";
 import { ROLLOUT_NAME, codexRolloutPath } from "./codex-rollout-paths.ts";
@@ -55,7 +55,9 @@ export async function windowsShellCodex(
   const rows = await table();
   if (rows.length === 0) return null;
   const candidates = descendantProcesses(rows, shellPid).filter(
-    (entry) => Number.isSafeInteger(entry.pid) && entry.pid > 1 && isCodexExecutable(entry.argv),
+    (entry) => Number.isSafeInteger(entry.pid) && entry.pid > 1 && isCodexExecutable(entry.argv)
+      // the app servers of the Codex are found from it (windowsAppServers): they are no Codex of the pane
+      && !(localCodexCommand(entry.argv) === "app-server" && !isCodexInterpreter(entry.argv[0] ?? "")),
   );
   return currentWindowsProcesses(rows, candidates, [shellPid]);
 }
@@ -71,6 +73,42 @@ async function windowsNativeCodex(launchers: CodexProcess[], table: () => Promis
     && isCodexExecutable(entry.argv) && !isCodexInterpreter(entry.argv[0] ?? "")));
   if (!natives.length) return launchers;
   return currentWindowsProcesses(rows, [...launchers, ...natives], launchers.map(({ pid }) => pid)) ?? [];
+}
+
+/**
+ * The app servers a Windows pane's own native Codex runs as direct children (Codex 0.179 and later): they, not the TUI,
+ * hold the rollout of the conversation it shows. Only when no other Codex TUI could be served by the same managed daemon
+ * (one outside this pane, not started `--no-daemon`): then which conversation is this pane's is not the process table's to say.
+ */
+export async function windowsAppServers(natives: readonly CodexProcess[], table: () => Promise<ProcessRow[]> = recentProcessTable,
+  startedOf: (pid: number) => number | undefined = windowsProcessStarted): Promise<{ pid: number; started: number }[]> {
+  const parents = natives.filter(({ argv = [] }) => isCodexExecutable(argv) && !isCodexInterpreter(argv[0] ?? "") && !argv.includes("--no-daemon"));
+  if (parents.length === 0) return [];
+  const rows = await table();
+  const own = new Set(natives.map(({ pid }) => pid));
+  const ours = new Set<number>();
+  for (const { pid } of natives) for (const entry of descendantProcesses(rows, pid)) ours.add(entry.pid);
+  const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const found: { pid: number; started: number }[] = [];
+  for (const { pid } of parents) {
+    for (const entry of descendantProcesses(rows, pid)) {
+      const row = byPid.get(entry.pid);
+      if (row?.parent !== pid || row.started === undefined || startedOf(entry.pid) !== row.started) continue;
+      if (!isCodexExecutable(entry.argv) || isCodexInterpreter(entry.argv[0] ?? "") || localCodexCommand(entry.argv) !== "app-server") continue;
+      if (!entry.argv.includes("--managed-daemon") && !entry.argv.includes("--listen")) continue;
+      found.push({ pid: entry.pid, started: row.started });
+    }
+  }
+  if (found.length === 0) return [];
+  // another TUI that may talk to a managed daemon shares it with this one
+  for (const row of rows) {
+    if (own.has(row.pid) || ours.has(row.pid)) continue;
+    const argv = windowsArgv(row.commandLine ?? "");
+    const full = row.path ? [row.path, ...argv.slice(1)] : argv;
+    if (!isCodexExecutable(full) || isCodexInterpreter(full[0] ?? "") || full.includes("--no-daemon")) continue;
+    if (windowsCodexCommand(row) === "interactive") return [];
+  }
+  return found;
 }
 
 export async function codexProcessesOf(

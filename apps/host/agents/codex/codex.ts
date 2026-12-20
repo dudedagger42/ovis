@@ -9,7 +9,7 @@ import { ConversationReadPending, type FileIdentity, openBound, readBound } from
 import { paneRead, sessionSnapshot, type ProcessInfo } from "../../herdr/client.ts";
 import { resolveAgent } from "../common/pane-context.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
-import { windowsHeldFile } from "../../platform/windows-held-file.ts";
+import { windowsHeldAmong, windowsHeldFile } from "../../platform/windows-held-file.ts";
 import { type RecordValue, record, string, UUID, parseCodexTranscript } from "./codex-transcript-parser.ts";
 import { normalizeDisplay, promptKey, markedDisplay, codexScreenParts, answerAnchor, collapsed, completedAnswerMatches, idleTurnFooter, footedAnswer, stampOf, type Candidate, lastTurnOf, footedView, turnless, shownBlocks, type Anchor, spoken, answersOf, turnsOf, saidText, type Said, mayShowWords, cutAtLinkTargets, newestAnswersShown } from "./codex-screen-match.ts";
 import { renderedCodexAnswer, verifyRenderedCodexMatch } from "./codex-rendered.ts";
@@ -19,7 +19,7 @@ import { type CodexFirstExchangeCandidate, normalizePrompt, codexExchanges, disp
 import { HELD_THREAD_LIMIT, heldThreadIds, tailSaid, scanSaid, HISTORY_BYTES, shownAnswers } from "./codex-held-threads.ts";
 import { rolloutHeader, ROLLOUT_NAME, codexPeersIn, storedCwdCondition, storeRolloutPath, compressedRollout, codexRolloutPath } from "./codex-rollout-paths.ts";
 import { CodexStoreChanged, defaultCodexHome, openCodexStore, storeUnchanged, paneProcessStore, certainProcessCodexHome, interactive } from "./codex-home.ts";
-import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout } from "./codex-processes.ts";
+import { codexProcessesOf, codexAgentInfo, openRollouts, ownServerRollout, servedRollouts, tmuxRollout, windowsAppServers } from "./codex-processes.ts";
 import { resumedThread } from "./codex-resume-argv.ts";
 export { defaultCodexHome, resumedThread };
 import { type CodexThreadRow, SHORT_THREAD_LIMIT, safeShortThreads, withoutOtherCodexStores, reportedRollout } from "./codex-thread-owners.ts";
@@ -1086,6 +1086,30 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   return retriedWithoutTip((tipless, read) => transcriptPathAs(tipless, read, paneId, cwd, home, panes, homeUnplaced, homeFromEarlierRead, proofs));
 }
 
+/**
+ * Which of `among` the pane shows, by its screen: the conversations a server holds are all the screen may show, each
+ * one is weighed whole, and the answer stands only while `recheck` still names the same ones (a resume in between may show another).
+ */
+async function inferredAmong(paneId: string, among: readonly string[], home: string, recheck: () => Promise<readonly string[] | null>): Promise<CodexTranscript | null> {
+  // which of its own conversations the TUI shows is the server's to say, and it does not: the screen tells it among
+  // those only, never among the folder's
+  // each one the server holds is weighed whole, and none may run a turn now: an answer another of them gave too, or
+  // streams and has not written yet, or wrote before a cut, proves nothing (a fork, a resumed copy)
+  if (among.length === 0 || !among.every(readWhole)) return null;
+  const shown = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }).catch(() => null);
+  const candidates = among.flatMap((path) => {
+    try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; }
+  });
+  if (shown === null || candidates.length !== among.length) return null;
+  // answers too short for the long match: the newest of them shown, each under its own prompt
+  // these threads are all the screen may show, so only they are weighed for a reply that quotes the tip
+  const matched = await orWithoutTip(shown.text, (text) => matchCodexTranscript(text, candidates, new Set(among))
+    ?? matchShortCodexAnswers(text, candidates.map((candidate) => ({ ...candidate, cut: false }))), (text) => tipStripped(text, candidates));
+  if (matched === null) return null;
+  const again = await recheck();
+  return again !== null && again.length === among.length && again.every((path, at) => path === among[at]) ? { path: matched, how: "inferred" } : null;
+}
+
 /** tipStrippedFor with the threads Codex has loaded here. */
 const tiplessFor = (screen: string, candidates: readonly Candidate[], home: string) => tipStrippedFor(screen, candidates, async () => (await loadedRollouts(home))?.keys() ?? null, (path) => codexHistoryTail(path, 1024 * 1024, home));
 
@@ -1112,12 +1136,27 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   if (process.platform === "win32" && !attached) {
     const starts = new Map<number, number>();
     for (const { pid, started } of codexProcesses) if (started !== undefined) starts.set(pid, started);
-    const held = await windowsHeldFile({ sessions: join(home, "sessions"), depth: 4 }, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
+    const layout = { sessions: join(home, "sessions"), depth: 4 };
+    const held = await windowsHeldFile(layout, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
       proofs?.set(path, held.id);
       return { path, how: "held" };
+    }
+    // Codex 0.179 runs conversations in a managed app server child of the TUI, which holds their rollouts. It may serve
+    // other clients too (a closed pane's thread, an exec, a --remote TUI), so what it holds proves nothing alone: the
+    // screen picks among them, as it does among the conversations a server tells.
+    const servers = await windowsAppServers(codexProcesses).catch(() => []);
+    if (servers.length > 0) {
+      const serverStarts = new Map(servers.map(({ pid, started }) => [pid, started] as const));
+      const serverPids = servers.map(({ pid }) => pid);
+      const among = await windowsHeldAmong(layout, serverPids, askedAt, undefined, serverStarts);
+      if (among !== null && among.length > 0) {
+        return (await codexProcessesOf(paneId)).key === processes
+          ? inferredAmong(paneId, among, home, () => windowsHeldAmong(layout, serverPids, Date.now(), undefined, serverStarts))
+          : null;
+      }
     }
   }
   const told = !attached && open.size === 0 ? await servedRollouts(paneId, codexProcesses, home) : null;
@@ -1126,24 +1165,11 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       proofs?.set(told.only.path, told.only.identity);
       return { path: told.only.path, how: "served" };
     }
-    // which of its own conversations the TUI shows is the server's to say, and it does not: the screen tells it among
-    // those only, never among the folder's
-    // each one the server holds is weighed whole, and none may run a turn now: an answer another of them gave too, or
-    // streams and has not written yet, or wrote before a cut, proves nothing (a fork, a resumed copy)
-    if (told.among.length === 0 || "running" in told || !told.among.every(readWhole)) return null;
-    const shown = await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }).catch(() => null);
-    const candidates = told.among.flatMap((path) => {
-      try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; }
+    if ("running" in told) return null;
+    return inferredAmong(paneId, told.among, home, async () => {
+      const again = await servedRollouts(paneId, codexProcesses, home);
+      return again !== null && "among" in again && !("running" in again) ? again.among : null;
     });
-    if (shown === null || candidates.length !== told.among.length) return null;
-    // answers too short for the long match: the newest of them shown, each under its own prompt
-    // these threads are all the screen may show, so only they are weighed for a reply that quotes the tip
-    const matched = await orWithoutTip(shown.text, (text) => matchCodexTranscript(text, candidates, new Set(told.among))
-      ?? matchShortCodexAnswers(text, candidates.map((candidate) => ({ ...candidate, cut: false }))), (text) => tipStripped(text, candidates));
-    // the screen read is held to what the server held around it: a resume in between may show another
-    const again = matched === null ? null : await servedRollouts(paneId, codexProcesses, home);
-    return matched !== null && again !== null && "among" in again && !("running" in again) && again.among.length === told.among.length
-      && again.among.every((path, at) => path === told.among[at]) ? { path: matched, how: "inferred" } : null;
   }
   // an unlabelled pane on an app server elsewhere (--remote) shows that server's conversation: nothing this store
   // holds is proof of it, by the id its command line resumed or by an answer both happen to hold
