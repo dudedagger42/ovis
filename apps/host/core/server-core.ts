@@ -199,7 +199,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
      */
     freeAgentInput(paneId: string, kind: string, sent: string | null, deadline: number, mayType: () => boolean): Promise<void> {
       const authorize = () => { if (!mayType()) throw new HerdrError("taken_over", "A person took this session over."); };
-      return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind, undefined, kind === "codex" ? "submit" : undefined);
+      return kind === "claude" ? freeClaudeBox(ovisWriter("composer"), paneId, false, authorize, deadline, false, sent) : freeAgentInput(paneId, kind, undefined, kind === "codex" ? "queue" : undefined);
     },
     hookContextChanged(paneId: string, context: PaneContext | null): void {
       contextChanged(paneId, context);
@@ -228,8 +228,9 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       }
       // Codex's own lists hold its input (codexOwnScreenOpen); a draft typed in its box is refused by freeAgentInput
       if (agent === "codex") {
-        // freeAgentInput refuses a typed draft and an open list, so a runtime move's /quit never joins a person's draft
-        try { await freeAgentInput(paneId, "codex", undefined, "submit"); return true; } catch { return false; }
+        // the strict check: only a box read as empty ("ready" on a screen matching the live one) counts as empty, so neither
+        // /model nor a runtime move's /quit can join a person's draft, even with the viewport scrolled into history
+        try { await freeAgentInput(paneId, "codex", undefined, "queue"); return true; } catch { return false; }
       }
       if (agent !== "claude") return null;
       try { return claudeInputEmpty(...await claudeBoxReads(paneId)); } catch { return false; }
