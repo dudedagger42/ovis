@@ -80,6 +80,8 @@ interface PickerProps extends ModelPickerData {
   describedBy?: string | undefined;
   children?: ReactNode;
   footer?: string | null;
+  /** the Claude account the pane is signed in as, told read-only under the lists; null or absent where unknown or the only one */
+  account?: string | null;
 }
 
 const POPOVER_GAP = 4;
@@ -137,7 +139,7 @@ function moveFocus(event: ReactKeyboardEvent<HTMLDivElement>, sheet: boolean) {
 }
 
 export function ModelPicker({ anchor, align = "end", agent, models, efforts, current, start, launch = false, onPick, onCustom,
-  onClose, children, describedBy, footer }: PickerProps) {
+  onClose, children, describedBy, footer, account = null }: PickerProps) {
   const t = useT();
   const hasModels = models.length > 0;
   const hasEfforts = efforts.length > 0 || (launch && !!current.effort);
@@ -228,6 +230,10 @@ export function ModelPicker({ anchor, align = "end", agent, models, efforts, cur
         {hasEfforts && <EffortChoices efforts={efforts} current={current.effort} modelName={selectedName} allowDefault={launch}
           onPick={(effort) => pick({ effort })} />}
       </div>}
+      {account !== null && <p className="composer-model-account">
+        <span className="block text-text">{t("Account: {account}", { account })}</span>
+        <span className="block">{t("Start a new chat to switch account")}</span>
+      </p>}
       {footer && <p className="composer-model-foot">{footer}</p>}
     </>
   );
@@ -235,7 +241,7 @@ export function ModelPicker({ anchor, align = "end", agent, models, efforts, cur
   // a press keeps the focus where it is, but for the field and the words said, whose words can be selected
   const keepFocus = (event: ReactMouseEvent<HTMLDivElement>): void => {
     const on = event.target as HTMLElement;
-    if (on.tagName !== "INPUT" && on.closest(".composer-model-refused, .composer-model-note") === null) event.preventDefault();
+    if (on.tagName !== "INPUT" && on.closest(".composer-model-refused, .composer-model-note, .composer-model-account") === null) event.preventDefault();
   };
   if (sheet) {
     return (

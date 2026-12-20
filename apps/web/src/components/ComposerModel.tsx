@@ -11,22 +11,24 @@ import { PaneShownContext } from "../lib/paneSubmitContext.ts";
 interface ModelSwitchProps {
   control: ReturnType<typeof usePaneModel>;
   children: ReactNode;
+  /** the account (an email) a Claude pane is signed in as, shown read-only in the panel where there are several; null or absent shows nothing */
+  account?: string | null;
 }
 
 /** Read-only panes show the same label without an interactive button. */
-export function ModelSwitch({ control, children }: ModelSwitchProps) {
+export function ModelSwitch({ control, children, account = null }: ModelSwitchProps) {
   const t = useT();
   const { state, trouble } = control;
   const choosable = offersPart(state, "model") || offersPart(state, "effort");
   return choosable || trouble !== null || control.phase.kind !== "idle"
-    ? <ModelButton key={state?.binding} control={control}>{children}</ModelButton>
+    ? <ModelButton key={state?.binding} control={control} account={account}>{children}</ModelButton>
     : <span className="composer-model-info" aria-label={t("Model and reasoning")}>{children}</span>;
 }
 
 /** Announce immediately, delaying the spinner to avoid flicker for quick changes. */
 const SPINNER_AFTER_MS = 1_000;
 
-function ModelButton({ control, children }: ModelSwitchProps) {
+function ModelButton({ control, children, account = null }: ModelSwitchProps) {
   const t = useT();
   const paneShown = useContext(PaneShownContext);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -99,7 +101,7 @@ function ModelButton({ control, children }: ModelSwitchProps) {
       {visible && anchor.current && (
         <ModelPicker anchor={anchor.current} agent={control.agent} start={start} onClose={close}
           models={state ? listedModels(state) : []} efforts={state?.efforts ?? []}
-          current={state?.current ?? { model: null, effort: null }} onPick={(pick) => void change(pick)}
+          current={state?.current ?? { model: null, effort: null }} onPick={(pick) => void change(pick)} account={account}
           describedBy={refused || trouble ? id : undefined} footer={foot}>
           {refused && <p id={id} className="composer-model-refused" tabIndex={-1}>
             <TriangleAlert aria-hidden="true" />{refused}

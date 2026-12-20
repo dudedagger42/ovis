@@ -284,7 +284,7 @@
   flex: none;
 }
 .composer-model-none { margin: var(--space-4) 0; font-size: var(--fs-sm); color: var(--text-dim); text-align: center; }
-.composer-model-note, .composer-model-refused, .composer-model-foot {
+.composer-model-note, .composer-model-refused, .composer-model-foot, .composer-model-account {
   display: flex;
   gap: var(--space-2);
   padding: var(--space-2-5) var(--space-3);
@@ -296,7 +296,9 @@
 }
 .composer-model-refused, .composer-model-note.is-failed { color: var(--status-blocked); }
 .composer-model-refused > svg, .composer-model-note > svg { flex: none; width: var(--icon-size-md); height: var(--icon-size-md); }
-.composer-model-foot { border-top: var(--hairline) solid var(--border); font-size: var(--fs-xs); }
+.composer-model-foot, .composer-model-account { border-top: var(--hairline) solid var(--border); font-size: var(--fs-xs); }
+.composer-model-account { flex-direction: column; gap: 0; }
+.composer-model-account > span:first-child { color: var(--text); }
 
 @media (pointer: coarse) {
   .model-field-button { min-height: var(--touch-target); font-size: var(--fs-md); }
