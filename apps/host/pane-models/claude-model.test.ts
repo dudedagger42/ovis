@@ -174,7 +174,8 @@ it("types nothing without a read of what Claude runs before it, and waits out a 
 it("leaves the pick to Claude's terminal where Claude listed nothing, and lists without a model in force while its transcript is not read yet", async () => {
   expect(await recordedClaude({ offered: async () => null }).control.read()).toBeNull();
   const unread = await recordedClaude({ reported: async () => { throw new ConversationReadPending(); } }).control.read();
-  expect([unread?.models.length, unread?.efforts, unread?.current]).toEqual([4, [], { model: null, effort: null }]);
+  expect([unread?.models.length, unread?.efforts.map(({ id }) => id), unread?.current])
+    .toEqual([4, ["low", "medium", "high", "xhigh", "max"], { model: null, effort: null }]);
   // a change Claude confirmed stands in the read right after it, though the transcript is not read again then
   const reads: ({ model: string; effort: null } | null)[] = [{ model: "claude-haiku-5-5", effort: null }, { model: "claude-sonnet-5-5", effort: null }, null];
   const { control } = recordedClaude({ reported: async () => { const next = reads.shift(); if (!next) throw new ConversationReadPending(); return next; } });
@@ -205,4 +206,28 @@ it("asks Claude for its list once a while, and again sooner after it gave none",
   answer.now = null;
   expect(await claudeModelList(at, ask)).toBeNull();
   expect(asks).toBe(4);
+});
+
+it("offers only the levels every model supports while no model is known, and types an effort pick then", async () => {
+  const offered = async () => [
+    { value: "a", resolvedModel: "claude-a", displayName: "A", supportedEffortLevels: ["low", "medium", "high"] },
+    { value: "b", resolvedModel: "claude-b", displayName: "B", supportedEffortLevels: ["medium", "high", "max"] },
+  ];
+  const typed: string[] = [];
+  let reads = 0;
+  // no transcript before the first turn: not ready, then Claude's own answer to /effort reported back
+  const { control } = { control: claudeModelControl({
+    offered, confirmMs: 1_000,
+    reported: async () => { if (reads++ < 2) throw new ConversationReadPending(); return { model: "claude-a", effort: "high" }; },
+    type: async (text) => { typed.push(text); return null; },
+  }) };
+  expect((await control.read())?.efforts.map(({ id }) => id)).toEqual(["medium", "high"]);
+  await control.change({ effort: "high" });
+  expect(typed).toEqual(["/effort high"]);
+  // a level only some models support is not offered, and not typed
+  const none = claudeModelControl({ offered, confirmMs: 0, reported: async () => { throw new ConversationReadPending(); }, type: async (text) => { typed.push(text); return null; } });
+  expect(await none.change({ effort: "max" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code's conversation could not be read: pick again in a moment"));
+  expect(typed).toEqual(["/effort high"]);
+  // never confirmed: the pick says so
+  expect(await none.change({ effort: "high" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
 });

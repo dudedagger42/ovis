@@ -75,6 +75,16 @@ export interface TypedModelSources {
   readonly reportsAtOnce?: true;
 }
 
+/**
+ * The levels every offered model supports, in the agent's own order: any of them is valid whichever model is in force,
+ * so they are what a pane whose model is not known yet (no transcript before the first turn) can be given.
+ */
+function sharedLevels(offered: ReadonlyMap<string, TypedChoice>): string[] {
+  const all = [...offered.values()];
+  const first = all[0];
+  return first === undefined ? [] : first.levels.filter((level) => all.every(({ levels }) => levels.includes(level)));
+}
+
 /** The model controls of an agent in a terminal pane that takes its own typed commands, from its sources. */
 export function typedModelControl(sources: TypedModelSources): ModelControl {
   const { agent } = sources;
@@ -99,7 +109,7 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       if (read === null && sources.reportsAtOnce) return null;
       // a report not read yet names no model in force: the list stands without one
       const now = read ?? { model: null, effort: null };
-      const levels = now.model === null ? [] : offered.get(now.model)?.levels ?? [];
+      const levels = now.model === null ? sharedLevels(offered) : offered.get(now.model)?.levels ?? [];
       const models = [...offered.values()].map(({ choice }) => choice);
       return { via: sources.via, models, efforts: levels.map((level) => ({ id: level, label: level })), current: now };
     },
@@ -111,7 +121,11 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       const says = (now: PaneModelSelection | null) => now !== null && ("model" in change ? now.model : now.effort) === asked;
       // a value read after the command can confirm it only against one read before it
       const before = await reported(offered);
-      if (before === null) throw new ModelChangeFailed(sources.unread);
+      // an effort picked while the model in force is unknown (before the first turn: no transcript yet) is one every
+      // offered model supports (read()), so it is typed without a read before it; it is confirmed like any other
+      // change, once the agent reports it, else the pick says the agent did not confirm it
+      const unknownModel = !("model" in change) && (before === null || before.model === null) && sharedLevels(offered ?? new Map()).includes(change.effort);
+      if (before === null && !unknownModel) throw new ModelChangeFailed(sources.unread);
       if (says(before)) return;
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`, change);
       if (refused) throw new ModelChangeFailed(notTyped[refused.code] ?? refused.message);
