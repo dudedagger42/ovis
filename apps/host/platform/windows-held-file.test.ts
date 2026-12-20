@@ -286,3 +286,33 @@ describe("Windows held-file recheck", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+describe("Windows held-file with threads the pane's Codex spawned", () => {
+  it("proves the thread the pane shows beside the sub-agent threads it holds, only when told which are spawned", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-spawned-")));
+    try {
+      const names = ["main", "child-1", "child-2", "other"].map((name, i) => {
+        const file = join(root, `rollout-${name}.jsonl`);
+        writeFileSync(file, "{}");
+        utimesSync(file, 100 - i, 100 - i);
+        return file;
+      });
+      const [main, first, second, other] = names as [string, string, string, string];
+      const owner = { pid: process.pid + 1, started: 1n };
+      const foreign = { pid: process.pid + 2, started: 2n };
+      // the pane's Codex holds its thread and two spawned ones; another process holds a fourth
+      const holders = (paths: readonly string[]) => paths.flatMap((file) => file === other ? [foreign] : [main, first, second].includes(file) ? [owner] : []);
+      const layout = { sessions: root, depth: 1 };
+      const spawned = (path: string) => path === first || path === second;
+      expect(await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, holders)).toBeNull();
+      const found = await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, holders, undefined, spawned);
+      expect(found?.name).toBe(main);
+      // a spawned thread that is the only one held is not the pane's
+      expect(await windowsHeldFile(layout, [owner.pid], Date.now(), undefined, (paths) => paths.includes(first) ? [owner] : [], undefined, spawned)).toBeNull();
+      // and the recheck of the shown one stands beside them, but not beside another that is not spawned
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders, undefined, spawned)).toBe(true);
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders)).toBe(false);
+      expect(await windowsStillHeld(layout, main, found!.id, [owner.pid], Date.now(), holders, undefined, (path) => path === first)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+});

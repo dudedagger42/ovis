@@ -56,6 +56,19 @@ function sameHolders(expected: readonly Holder[], current: readonly Holder[] | n
     current.some(other => user.pid === other.pid && user.started === other.started));
 }
 
+/**
+ * Whether every transcript of `batch` that the pane's processes hold is one `skip` names (a thread the pane's Codex spawned,
+ * which it holds beside the one it shows): the batch is split only where it holds one. Null query answers refuse.
+ */
+async function onlySkippedHeld(batch: string[], query: (paths: string[]) => Promise<readonly unknown[] | null>, skip: (path: string) => boolean): Promise<boolean> {
+  const held = await query(batch);
+  if (held === null) return false;
+  if (held.length === 0) return true;
+  if (batch.length === 1) return skip(batch[0]!);
+  const half = Math.ceil(batch.length / 2);
+  return await onlySkippedHeld(batch.slice(0, half), query, skip) && await onlySkippedHeld(batch.slice(half), query, skip);
+}
+
 // Per-pane search hints, never authorization. Replacing a slot also prevents an older scan from
 // putting its hint back after a newer refresh or after the pane is forgotten.
 const proofHints = new Map<string, { proof?: Proof }>();
@@ -73,7 +86,7 @@ export function forgetWindowsHeldFile(key?: string): void {
  * PID, not the pane's process. Only an exclusive, unambiguous session can be returned.
  */
 export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[], askedAt: number | undefined, key: string | undefined,
-  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>): Promise<HeldFile | null> {
+  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>, skip?: (path: string) => boolean): Promise<HeldFile | null> {
   const hint = key === undefined ? undefined : proofHints.get(key)?.proof;
   const slot: { proof?: Proof } = {};
   if (key !== undefined) {
@@ -118,6 +131,7 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     if (!held.length) return { ok: true, none: true };
     if (one !== undefined) {
       if (id === null || fileId(one) !== id) return { ok: false, none: false };
+      if (skip?.(one)) return { ok: true, none: true };
       found.set(one, { id, pids: (held as { pid: number }[]).map(user => user.pid) });
       return { ok: true, none: false };
     }
@@ -155,7 +169,10 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     // also of a file older than the newest 1024 (asked in batches of that size).
     const others = [...paths.filter(path => path !== name), ...store.rest];
     for (let at = 0; at < others.length; at += 1024) {
-      if ((await owners(others.slice(at, at + 1024)))?.length !== 0) return null;
+      const batch = others.slice(at, at + 1024);
+      const held = await owners(batch);
+      if (held?.length === 0) continue;
+      if (held === null || skip === undefined || !await onlySkippedHeld(batch, (paths) => owners(paths), skip)) return null;
     }
     // The positive probe, warm or cold, preceded exclusion; the file may no longer have its exclusive holder (a /new or
     // a resume let go of it meanwhile).
@@ -237,7 +254,7 @@ export function heldSignature(name: string, sessions: string): string {
  * `expectedStarts` says) and by no process besides them and this one, and that no other transcript is held by them. Two queries, no search.
  */
 export async function windowsStillHeld(layout: HeldLayout, name: string, id: string, pids: readonly number[], askedAt: number | undefined,
-  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>): Promise<boolean> {
+  holders: HolderQuery = windowsFileUsersAsync, expectedStarts?: ReadonlyMap<number, number>, skip?: (path: string) => boolean): Promise<boolean> {
   if (askedAt === undefined) return false;
   try {
     if (fileId(name) !== id) return false;
@@ -253,8 +270,11 @@ export async function windowsStillHeld(layout: HeldLayout, name: string, id: str
     if (!store) return false;
     const others = [...store.recent, ...store.rest].filter(path => path !== name);
     for (let at = 0; at < others.length; at += 1024) {
-      const held = await holders(others.slice(at, at + 1024));
-      if (held === null || held.some(user => pids.includes(user.pid))) return false;
+      const batch = others.slice(at, at + 1024);
+      const mineOf = async (paths: string[]) => { const raw = await holders(paths); return raw === null ? null : raw.filter(user => pids.includes(user.pid)); };
+      const held = await mineOf(batch);
+      if (held === null) return false;
+      if (held.length > 0 && (skip === undefined || !await onlySkippedHeld(batch, mineOf, skip))) return false;
     }
     return fileId(name) === id;
   } catch { return false; }

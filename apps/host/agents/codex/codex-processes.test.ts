@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexOpenRollout, codexTranscriptPath } from "./codex.ts";
+import { codexOpenRollout, codexTranscriptPath, spawnedThread } from "./codex.ts";
 import { codexDisplayProcess, codexDisplayRollout } from "./codex-display.ts";
 import { watchCodexResume } from "./codex-resume-hint.ts";
 import { resumeReport } from "../resume-report.ts";
@@ -861,6 +861,17 @@ it("does not search the Restart Manager again on every read for a Windows pane w
     Object.defineProperty(process, "platform", { value: platform });
     for (const spy of spies) spy.mockRestore();
   }
+});
+
+it("tells the threads a Codex spawned from the one its terminal shows by the first record", () => {
+  const write = (name: string, meta: object) => { const file = join(home, `${name}.jsonl`); writeFileSync(file, JSON.stringify({ type: "session_meta", payload: meta }) + "\n{}\n"); return file; };
+  expect(spawnedThread(write("user", { id: "a", thread_source: "user", source: "cli" }))).toBe(false);
+  expect(spawnedThread(write("child", { id: "b", thread_source: "subagent", source: { subagent: { thread_spawn: {} } } }))).toBe(true);
+  expect(spawnedThread(write("old", { id: "c", source: { subagent: "review" } }))).toBe(true);
+  expect(spawnedThread(join(home, "missing.jsonl"))).toBe(false);
+  const torn = join(home, "torn.jsonl");
+  writeFileSync(torn, '{"type":"session_meta","payload":{"thread_source":"subag');
+  expect(spawnedThread(torn)).toBe(false);
 });
 
 it.each([

@@ -1,7 +1,7 @@
 /** Native Codex rollouts contain both display events and model context. */
 import { remember } from "../../platform/remember.ts";
 import { Database } from "bun:sqlite";
-import { closeSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import nodePath, { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { processStartedAt, processStartLowerBound, processStartUpperBound } from "../../platform/process-start.ts";
@@ -1107,6 +1107,33 @@ const readsInFlight = new Map<string, Promise<{ found: CodexTranscript | null; p
  * few seconds) one query of the one file still names the same holders.
  */
 const WARM_HELD_MS = 5000;
+
+const spawnedAnswers = new Map<string, boolean>();
+/**
+ * Whether a rollout is a thread a Codex spawned for its own work (a sub-agent: `thread_source` "subagent" in its first record),
+ * which that Codex holds open beside the conversation its terminal shows. Never one a terminal shows as its own; a file whose
+ * first record is not read in full, or says otherwise, is not one.
+ */
+export function spawnedThread(path: string): boolean {
+  const known = spawnedAnswers.get(path);
+  if (known !== undefined) return known;
+  let answer = false;
+  try {
+    const fd = openSync(path, "r");
+    try {
+      const chunk = Buffer.alloc(256 * 1024);
+      const text = chunk.subarray(0, readSync(fd, chunk, 0, chunk.length, 0)).toString("utf8");
+      const end = text.indexOf("\n");
+      if (end > 0) {
+        const meta = (JSON.parse(text.slice(0, end)) as { payload?: { thread_source?: unknown; source?: unknown } }).payload;
+        answer = meta?.thread_source === "subagent" || (typeof meta?.source === "object" && meta.source !== null && "subagent" in meta.source);
+      }
+    } finally { closeSync(fd); }
+  } catch { return false; }
+  spawnedAnswers.set(path, answer);
+  if (spawnedAnswers.size > 2048) spawnedAnswers.delete(spawnedAnswers.keys().next().value!);
+  return answer;
+}
 /**
  * A Windows pane the Restart Manager's search found nothing held for, or only conversations a shared app server holds: kept for
  * `UNPROVED_MS` so each tick does not search again. It stands while the pane's processes are the same and nothing was created in
@@ -1176,7 +1203,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       const fresh = Date.now() - warm.at < WARM_HELD_MS;
       const still = warm.processes === processes && warm.home === home && warm.sig !== "" && heldSignature(warm.name, layout.sessions) === warm.sig
         && Date.now() - warm.proved < WARM_HELD_PROOF_MS
-        && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts));
+        && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts, spawnedThread));
       if (still && (await codexProcessesOf(paneId)).key === processes) {
         if (!fresh) warm.at = Date.now();
         proofs?.set(warm.path, warm.id);
@@ -1188,7 +1215,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     const idle = unprovedHeld.get(paneId);
     const sameStore = idle !== undefined && storeSig !== "" && idle.processes === processes && idle.home === home && idle.sig === storeSig;
     const known = sameStore && Date.now() - idle.at < UNPROVED_MS ? idle : undefined;
-    const held = known !== undefined ? null : await windowsHeldFile(layout, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts);
+    const held = known !== undefined ? null : await windowsHeldFile(layout, codexProcesses.map(({ pid }) => pid), askedAt, paneId, undefined, starts, spawnedThread);
     const path = held === null ? null : codexRolloutPath(held.name, home);
     // and the pane still runs the Codex that holds it: another may have come to the front while the first held on
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
