@@ -5,7 +5,7 @@ import { join } from "node:path";
 import * as herdr from "../herdr/client.ts";
 import { ompTranscriptPath } from "../panes/transcript-paths.ts";
 import { ompHeldOpen, ompPaneRoute, ompRouteTranscript, windowsOmpHeld, type OmpRoute } from "../agents/omp/omp.ts";
-import { forgetWindowsHeldFile } from "./windows-held-file.ts";
+import { forgetWindowsHeldFile, windowsHeldFile } from "./windows-held-file.ts";
 import type { ProcessRow } from "./windows-processes.ts";
 
 type Holders = NonNullable<Parameters<typeof windowsOmpHeld>[1]>;
@@ -238,4 +238,31 @@ it("keeps a herdr-reported Windows profile transcript when the process supplies 
     sample.mockRestore();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+describe("Windows held-file search cost", () => {
+  it("finds the pane's file among files other processes hold in few Restart Manager queries", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "held-search-")));
+    try {
+      const names = Array.from({ length: 16 }, (_, i) => {
+        const file = join(root, `rollout-${i}.jsonl`);
+        writeFileSync(file, "{}");
+        utimesSync(file, 100 - i, 100 - i);
+        return file;
+      });
+      const mine = names[5]!;
+      const owner = { pid: process.pid + 1, started: 1n };
+      // other Codex panes hold five of the others: a union query holds them all, a half of them is still positive
+      const others = new Map(names.filter((_, i) => i !== 5 && i % 3 === 0).map((file, i) => [file, { pid: process.pid + 10 + i, started: 5n }]));
+      let queries = 0;
+      const holders = (paths: readonly string[]) => {
+        queries++;
+        return paths.flatMap((file) => file === mine ? [owner] : others.has(file) ? [others.get(file)!] : []);
+      };
+      const found = await windowsHeldFile({ sessions: root, depth: 1 }, [owner.pid], Date.now(), undefined, holders);
+      expect(found?.name).toBe(mine);
+      // a search that asks about both halves of every positive batch needs two more queries per halving
+      expect(queries).toBeLessThanOrEqual(9);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });

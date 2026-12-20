@@ -11,6 +11,9 @@ import { windowsFileUsers } from "./windows-restart-manager.ts";
 export type HeldLayout = { readonly sessions: string; readonly depth: number };
 export type HeldFile = { readonly name: string; readonly id: string; readonly pids: readonly number[] };
 
+/** How long the Restart Manager may take for one pane: a query takes 0.2 to 1 s on a busy PC and a search needs a dozen. */
+const HELD_FILE_MS = 12_000;
+
 /**
  * Recency bounds where RM looks for the pane's file (the newest 1024); it never identifies a holder. The
  * rest are only checked to hold nothing of the pane's. Don't use a partial directory walk.
@@ -82,7 +85,7 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
   const before = BigInt(askedAt + 11_644_473_600_000) * 10_000n;
   const births = new Map<number, bigint>();
   const found = new Map<string, { id: string; pids: number[] }>();
-  const deadline = performance.now() + 3000;
+  const deadline = performance.now() + HELD_FILE_MS;
   let queries = 0;
   function owners(paths: string[], exclusive = false) {
     if (++queries > 64 || performance.now() >= deadline) return null;
@@ -99,21 +102,27 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
     }
     return matched;
   }
-  async function scan(paths: string[]): Promise<boolean> {
-    if (!paths.length) return true;
+  // Whether the paths hold nothing of the pane's (`none`) is told by the query that asked, so the half of a positive batch
+  // its other half did not hold is known to hold it without a query. A second holder, or a file shared with another process, does
+  // not stop the search: the final check of every other file (below) refuses what it finds.
+  async function scan(paths: string[], known = false): Promise<{ ok: boolean; none: boolean }> {
+    if (!paths.length) return { ok: true, none: true };
     await setImmediate();
     const one = paths.length === 1 ? paths[0] : undefined;
     const id = one === undefined ? null : fileId(one);
-    const held = owners(paths, one !== undefined);
-    if (held === null) return false;
-    if (!held.length) return true;
+    const held = known && one === undefined ? [{}] : owners(paths, one !== undefined);
+    if (held === null) return { ok: false, none: false };
+    if (!held.length) return { ok: true, none: true };
     if (one !== undefined) {
-      if (id === null || fileId(one) !== id) return false;
-      found.set(one, { id, pids: held.map(user => user.pid) });
-      return found.size === 1;
+      if (id === null || fileId(one) !== id) return { ok: false, none: false };
+      found.set(one, { id, pids: (held as { pid: number }[]).map(user => user.pid) });
+      return { ok: true, none: false };
     }
     const half = Math.ceil(paths.length / 2);
-    return await scan(paths.slice(0, half)) && await scan(paths.slice(half));
+    const first = await scan(paths.slice(0, half));
+    if (!first.ok) return first;
+    if (found.size > 0) return { ok: true, none: false };
+    return await scan(paths.slice(half), first.none);
   }
   try {
     const store = candidates(layout);
@@ -129,8 +138,8 @@ export async function windowsHeldFile(layout: HeldLayout, pids: readonly number[
       if (sameHolders(hint.users, confirmed)) proof = hint;
     }
     if (!proof) {
-      if (!await scan(paths.slice(0, 32))) return null;
-      if (!found.size && !await scan(paths.slice(32))) return null;
+      if (!(await scan(paths.slice(0, 32))).ok) return null;
+      if (!found.size && !(await scan(paths.slice(32))).ok) return null;
       const match = found.entries().next().value;
       if (!match) return null;
       const [name, { id, pids: heldBy }] = match;
@@ -165,7 +174,7 @@ export async function windowsHeldAmong(layout: HeldLayout, pids: readonly number
   const before = BigInt(askedAt + 11_644_473_600_000) * 10_000n;
   const births = new Map<number, bigint>();
   const found: string[] = [];
-  const deadline = performance.now() + 3000;
+  const deadline = performance.now() + HELD_FILE_MS;
   let queries = 0;
   function mine(paths: string[]): boolean | null {
     if (++queries > 64 || performance.now() >= deadline) return null;
