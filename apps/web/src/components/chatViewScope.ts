@@ -107,6 +107,7 @@ export interface ChatViewScope {
   pagingAway: RefObject<boolean>;
   paneId: string;
   peekPaneConversation: MachineApi["peekPaneConversation"];
+  restorePaneConversation: MachineApi["restorePaneConversation"];
   pointerDragAt: RefObject<number>;
   pollKey: number;
   pollPrompt: boolean;

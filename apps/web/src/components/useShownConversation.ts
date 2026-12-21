@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
-import { loadedChatTimeline } from "./chatTimelineLoader.ts";
+import { loadChatTimeline, loadedChatTimeline } from "./chatTimelineLoader.ts";
+import { clearRefreshing, markRefreshing } from "../lib/conversationStore.ts";
 import { createChatRowSlots, growChatRowSlots } from "../lib/chatRows.ts";
 import { reconcileLiveStreamOverlay } from "../lib/conversationStream.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
@@ -13,12 +14,12 @@ import type { ChatViewScope } from "./chatViewScope.ts";
 export function useShownConversation({
   agentSession, agentStatus, burnUnclaimedSyntheticSlot, connected, enteredMoves, firstReplyKey, heldFrom, history,
   incarnation, lastAnswer, lastStopped, liveStreamRef, loadingOlder, machineId, olderCount, olderGeneration,
-  onMetadataRef, pagePrompts, pagingAway, paneId, peekPaneConversation, prependAnchor, renderedState, restorePages,
+  onMetadataRef, pagePrompts, pagingAway, paneId, peekPaneConversation, restorePaneConversation, prependAnchor, renderedState, restorePages,
   restoring, setAbandoned, setAway, setCancelledAtSend, setError, setErrorStatus, setFailures, setGoingCancel,
   setHistoryId, setLiveStream, setLoaded, setNewMessages, setOlder, setOlderCursor, setOlderState, setOutcomes,
   setOutcomesRead, setPrompt, setRestored, setScreenRead, setSentOver, setStale, setState, setTranscriptBytes, shownAt,
   shownPane, slots, slotsHistory, stickToBottom, stopRestore, wasConnected, workStatusRef
-}: Pick<ChatViewScope, "agentSession" | "agentStatus" | "burnUnclaimedSyntheticSlot" | "connected" | "enteredMoves" | "firstReplyKey" | "heldFrom" | "history" | "incarnation" | "lastAnswer" | "lastStopped" | "liveStreamRef" | "loadingOlder" | "machineId" | "olderCount" | "olderGeneration" | "onMetadataRef" | "pagePrompts" | "pagingAway" | "paneId" | "peekPaneConversation" | "prependAnchor" | "renderedState" | "restorePages" | "restoring" | "setAbandoned" | "setAway" | "setCancelledAtSend" | "setError" | "setErrorStatus" | "setFailures" | "setGoingCancel" | "setHistoryId" | "setLiveStream" | "setLoaded" | "setNewMessages" | "setOlder" | "setOlderCursor" | "setOlderState" | "setOutcomes" | "setOutcomesRead" | "setPrompt" | "setRestored" | "setScreenRead" | "setSentOver" | "setStale" | "setState" | "setTranscriptBytes" | "shownAt" | "shownPane" | "slots" | "slotsHistory" | "stickToBottom" | "stopRestore" | "wasConnected" | "workStatusRef">): { dropOlder: () => void; showAnswerDetails: ChatViewScope["showAnswerDetails"]; showAnswer: ChatViewScope["showAnswer"] } {
+}: Pick<ChatViewScope, "agentSession" | "agentStatus" | "burnUnclaimedSyntheticSlot" | "connected" | "enteredMoves" | "firstReplyKey" | "heldFrom" | "history" | "incarnation" | "lastAnswer" | "lastStopped" | "liveStreamRef" | "loadingOlder" | "machineId" | "olderCount" | "olderGeneration" | "onMetadataRef" | "pagePrompts" | "pagingAway" | "paneId" | "peekPaneConversation" | "restorePaneConversation" | "prependAnchor" | "renderedState" | "restorePages" | "restoring" | "setAbandoned" | "setAway" | "setCancelledAtSend" | "setError" | "setErrorStatus" | "setFailures" | "setGoingCancel" | "setHistoryId" | "setLiveStream" | "setLoaded" | "setNewMessages" | "setOlder" | "setOlderCursor" | "setOlderState" | "setOutcomes" | "setOutcomesRead" | "setPrompt" | "setRestored" | "setScreenRead" | "setSentOver" | "setStale" | "setState" | "setTranscriptBytes" | "shownAt" | "shownPane" | "slots" | "slotsHistory" | "stickToBottom" | "stopRestore" | "wasConnected" | "workStatusRef">): { dropOlder: () => void; showAnswerDetails: ChatViewScope["showAnswerDetails"]; showAnswer: ChatViewScope["showAnswer"] } {
   const dropOlder = (): void => {
     firstReplyKey.current = null;
     olderGeneration.current += 1; loadingOlder.current = false;
@@ -39,6 +40,7 @@ export function useShownConversation({
 
   const showAnswer = (conversation: ConversationResponse, next: ChatState, moved: readonly ConversationTurn[] = [], fromCache = false): void => {
     setStale(false);
+    if (!fromCache) clearRefreshing(paneStorageId(machineId, paneId));
     if (next.source === "conversation") {
       const count = olderCount.current + next.turns.length;
       if (slotsHistory.current !== (history.current ?? null) || (lastAnswer.current?.source === "scrollback" && firstReplyKey.current === null)) {
@@ -100,10 +102,23 @@ export function useShownConversation({
     setCancelledAtSend(null); setGoingCancel(null); lastStopped.current = null;
     wasConnected.current = connected;
     const cached = peekPaneConversation(paneId, pagePrompts);
-    if (cached !== undefined && cached.source !== "scrollback" && loadedChatTimeline() !== null) {
-      history.current = cached.history_id; setHistoryId(cached.history_id);
-      showAnswerDetails(cached);
-      showAnswer(cached, conversationState(cached, agentSession), [], true);
+    const showCached = (answer: ConversationResponse): void => {
+      history.current = answer.history_id; setHistoryId(answer.history_id);
+      showAnswerDetails(answer);
+      showAnswer(answer, conversationState(answer, agentSession), [], true);
+    };
+    if (cached !== undefined && cached.source !== "scrollback" && loadedChatTimeline() !== null) showCached(cached);
+    else if (cached === undefined) {
+      // Nothing in memory (the page was reloaded): the stored copy from this herdr lifetime paints while the first read asks what changed.
+      const entered = shownAt.current;
+      void restorePaneConversation(paneId, pagePrompts).then(async (stored) => {
+        if (stored === undefined || stored.source === "scrollback") return;
+        if (loadedChatTimeline() === null) await loadChatTimeline();
+        // the first live read, or another pane, got there first
+        if (shownPane.current !== paneId || shownAt.current !== entered || lastAnswer.current !== null) return;
+        markRefreshing(paneStorageId(machineId, paneId));
+        showCached(stored);
+      }).catch(() => undefined);
     }
   }, [paneId, machineId]);
   return { dropOlder, showAnswerDetails, showAnswer };

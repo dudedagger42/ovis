@@ -1,0 +1,189 @@
+import { useSyncExternalStore } from "react";
+import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
+
+/**
+ * The newest-page conversation answers, kept in IndexedDB so a reloaded or restarted page (a phone's browser
+ * drops a background tab) paints a pane's conversation at once and then asks the host only for what changed
+ * (the stored ETag turns an unchanged page into a bodyless 304).
+ *
+ * An entry belongs to one machine + pane + page size (its URL), and to the `session` the web app observed it under:
+ * the herdr lifetime plus the pane's conversation binding. It is never shown under another one. Bounded by pane
+ * count and bytes, least recently written first out.
+ */
+export interface StoredAnswer {
+  url: string;
+  pane: string;
+  session: string;
+  etag: string;
+  body: ConversationResponse;
+  bytes: number;
+}
+
+export const STORED_PANES_KEPT = 20;
+export const STORED_BYTES_KEPT = 48 * 1024 * 1024;
+/** One write per entry per this long: a working agent changes its page every couple of seconds. */
+export const STORE_WRITE_MS = 3000;
+const DB_NAME = "ovis-conversation-cache";
+const VERSION = 1;
+
+interface Meta { url: string; pane: string; bytes: number; at: number }
+
+let opened: Promise<IDBDatabase | null> | undefined;
+
+function open(): Promise<IDBDatabase | null> {
+  opened ??= new Promise((resolve) => {
+    if (typeof indexedDB === "undefined") { resolve(null); return; }
+    try {
+      const request = indexedDB.open(DB_NAME, VERSION);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("answers", { keyPath: "url" });
+        request.result.createObjectStore("meta", { keyPath: "url" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return opened;
+}
+
+function done(transaction: IDBTransaction): Promise<boolean> {
+  return new Promise((resolve) => {
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => resolve(false);
+    transaction.onabort = () => resolve(false);
+  });
+}
+
+function requested<T>(request: IDBRequest<T>): Promise<T | undefined> {
+  return new Promise((resolve) => { request.onsuccess = () => resolve(request.result); request.onerror = () => resolve(undefined); });
+}
+
+const pending = new Map<string, StoredAnswer>();
+const lastWritten = new Map<string, number>();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let clock: () => number = () => Date.now();
+/** For tests. */
+export function setStoreClock(now: () => number): void { clock = now; }
+
+async function write(answers: StoredAnswer[]): Promise<void> {
+  const db = await open();
+  if (db === null || answers.length === 0) return;
+  try {
+    const transaction = db.transaction(["answers", "meta"], "readwrite");
+    const completed = done(transaction);
+    const now = clock();
+    for (const answer of answers) {
+      transaction.objectStore("answers").put(answer);
+      transaction.objectStore("meta").put({ url: answer.url, pane: answer.pane, bytes: answer.bytes, at: now } satisfies Meta);
+    }
+    await completed;
+    await trim(db);
+  } catch { /* a full or private-mode store only costs the warm start */ }
+}
+
+async function trim(db: IDBDatabase): Promise<void> {
+  const all = (await requested(db.transaction("meta").objectStore("meta").getAll())) as Meta[] | undefined;
+  if (all === undefined) return;
+  const panes = new Map<string, { at: number; bytes: number; urls: string[] }>();
+  for (const meta of all) {
+    const pane = panes.get(meta.pane) ?? { at: 0, bytes: 0, urls: [] };
+    pane.at = Math.max(pane.at, meta.at); pane.bytes += meta.bytes; pane.urls.push(meta.url);
+    panes.set(meta.pane, pane);
+  }
+  let bytes = 0;
+  for (const pane of panes.values()) bytes += pane.bytes;
+  const oldest = [...panes.entries()].sort((a, b) => a[1].at - b[1].at);
+  const drop: string[] = [];
+  for (const [name, pane] of oldest) {
+    if (panes.size - drop.length <= 1 || (panes.size - drop.length <= STORED_PANES_KEPT && bytes <= STORED_BYTES_KEPT)) break;
+    drop.push(name); bytes -= pane.bytes;
+  }
+  if (drop.length === 0) return;
+  const transaction = db.transaction(["answers", "meta"], "readwrite");
+  for (const name of drop) for (const url of panes.get(name)!.urls) { transaction.objectStore("answers").delete(url); transaction.objectStore("meta").delete(url); lastWritten.delete(url); }
+  await done(transaction);
+}
+
+function flushNow(): void {
+  if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+  const batch = [...pending.values()];
+  pending.clear();
+  const at = clock();
+  for (const answer of batch) lastWritten.set(answer.url, at);
+  void write(batch);
+}
+
+/** Keeps the latest answer for a URL, written at most once per STORE_WRITE_MS. */
+export function storeConversationAnswer(answer: StoredAnswer): void {
+  pending.set(answer.url, answer);
+  const wait = Math.max(0, STORE_WRITE_MS - (clock() - (lastWritten.get(answer.url) ?? 0)));
+  if (wait === 0) { flushNow(); return; }
+  timer ??= setTimeout(flushNow, wait);
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushNow(); });
+  addEventListener("pagehide", flushNow);
+}
+
+/** The stored answer for a URL when it was made under this session, else nothing (and a stale one is dropped). */
+export async function loadStoredConversation(url: string, session: string | undefined): Promise<StoredAnswer | undefined> {
+  const queued = pending.get(url);
+  if (queued !== undefined) return queued.session === session ? queued : undefined;
+  if (session === undefined) return undefined;
+  const db = await open();
+  if (db === null) return undefined;
+  try {
+    const found = (await requested(db.transaction("answers").objectStore("answers").get(url))) as StoredAnswer | undefined;
+    if (found === undefined) return undefined;
+    if (found.session !== session || typeof found.etag !== "string" || found.body === undefined) {
+      forgetStoredUrl(url);
+      return undefined;
+    }
+    return found;
+  } catch { return undefined; }
+}
+
+function forgetStoredUrl(url: string): void {
+  pending.delete(url); lastWritten.delete(url);
+  void open().then((db) => {
+    if (db === null) return;
+    try {
+      const transaction = db.transaction(["answers", "meta"], "readwrite");
+      transaction.objectStore("answers").delete(url); transaction.objectStore("meta").delete(url);
+    } catch { /* nothing to forget */ }
+  });
+}
+
+/** Drops everything stored for a pane (its history changed under it). */
+export function forgetStoredPane(pane: string): void {
+  for (const [url, answer] of pending) if (answer.pane === pane) pending.delete(url);
+  void open().then(async (db) => {
+    if (db === null) return;
+    try {
+      const all = (await requested(db.transaction("meta").objectStore("meta").getAll())) as Meta[] | undefined;
+      const mine = (all ?? []).filter((meta) => meta.pane === pane);
+      if (mine.length === 0) return;
+      const transaction = db.transaction(["answers", "meta"], "readwrite");
+      for (const meta of mine) { transaction.objectStore("answers").delete(meta.url); transaction.objectStore("meta").delete(meta.url); lastWritten.delete(meta.url); }
+    } catch { /* nothing to forget */ }
+  });
+}
+
+/** For tests: forget the open database and every queued write. */
+export function resetConversationStore(): void {
+  pending.clear(); lastWritten.clear();
+  if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+  opened = undefined;
+}
+
+// A pane shown from the store (or the memory cache) says so until its first live read lands.
+const refreshing = new Set<string>();
+const listeners = new Set<() => void>();
+function announce(): void { for (const listener of listeners) listener(); }
+export function markRefreshing(pane: string): void { if (!refreshing.has(pane)) { refreshing.add(pane); announce(); } }
+export function clearRefreshing(pane: string): void { if (refreshing.delete(pane)) announce(); }
+export function useConversationRefreshing(pane: string): boolean {
+  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => refreshing.has(pane), () => false);
+}

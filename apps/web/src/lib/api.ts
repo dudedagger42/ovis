@@ -1,4 +1,5 @@
-import { beginSessionMove, currentCodexTarget, namesSession, paneKey, sessionNow } from "./liveSessions.ts";
+import { beginSessionMove, currentCodexTarget, namesSession, paneKey, sessionNow, settledSession } from "./liveSessions.ts";
+import { forgetStoredPane, loadStoredConversation, storeConversationAnswer } from "./conversationStore.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
@@ -115,6 +116,8 @@ export async function fetchPaneTranscript(paneId: string, lines: number, machine
 export type ConversationPageQuery = ConversationPage & {
   history_id?: string | undefined;
   fresh?: boolean;
+  /** A read that starts at a press does not wait for the stored copy of its page. */
+  unstored?: boolean;
   signal?: AbortSignal | undefined;
 };
 
@@ -198,7 +201,7 @@ export function paneSessionsMoving(machineId: string): void {
 
 function currentAnswer(url: string, pane: string): ConversationAnswer | undefined {
   const answer = conversationAnswers.get(url);
-  if (answer === undefined || answer.session === sessionNow(pane)) return answer;
+  if (answer === undefined || answer.session === settledSession(pane)) return answer;
   conversationAnswers.delete(url);
   return undefined;
 }
@@ -215,7 +218,50 @@ export function peekPaneConversation(paneId: string, machineId = "local", prompt
   const answer = conversationAnswers.get(conversationUrl(paneId, machineId, prompts === undefined ? {} : { prompts }));
   // A replacement Grok process can inherit the same terminal key while only the host knows its session.
   if (answer?.body.source === "grok-transcript" && !namesSession(paneId, machineId)) return undefined;
-  return answer?.session === sessionNow(paneKey(paneId, machineId)) ? answer?.body : undefined;
+  return answer?.session === settledSession(paneKey(paneId, machineId)) ? answer?.body : undefined;
+}
+
+/** How long a read waits for the stored copy of its page: the disk answers in a few ms, a stuck one costs only the warm start. */
+export const STORED_READ_WAIT_MS = 120;
+const restoring = new Map<string, Promise<ConversationAnswer | undefined>>();
+
+/**
+ * Brings a pane's stored newest page (IndexedDB) into the memory cache when the memory has none, so the next read
+ * sends its ETag and the first paint can show it. Only under the session the web app sees the pane in now.
+ */
+function restoreStoredAnswer(url: string, pane: string): Promise<ConversationAnswer | undefined> {
+  const held = conversationAnswers.get(url);
+  if (held !== undefined) return Promise.resolve(held);
+  const session = settledSession(pane);
+  if (session === undefined) return Promise.resolve(undefined);
+  let reading = restoring.get(url);
+  if (reading === undefined) {
+    reading = loadStoredConversation(url, session).then((stored) => {
+      if (stored === undefined || stored.pane !== pane || settledSession(pane) !== session) return undefined;
+      const existing = conversationAnswers.get(url);
+      if (existing !== undefined) return existing;
+      const answer: ConversationAnswer = { etag: stored.etag, body: stored.body, bytes: stored.bytes, pane, session };
+      conversationAnswers.set(url, answer);
+      trimConversationAnswers(url);
+      return answer;
+    }).finally(() => { restoring.delete(url); });
+    restoring.set(url, reading);
+  }
+  return reading;
+}
+
+async function storedWithin(url: string, pane: string): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { await Promise.race([restoreStoredAnswer(url, pane), new Promise((done) => { timer = setTimeout(done, STORED_READ_WAIT_MS); })]); }
+  finally { clearTimeout(timer); }
+}
+
+/** The stored copy of a pane's newest page, for a chat opened with nothing in memory. */
+export async function restorePaneConversation(paneId: string, machineId = "local", prompts?: number): Promise<ConversationResponse | undefined> {
+  const url = conversationUrl(paneId, machineId, prompts === undefined ? {} : { prompts });
+  const answer = await restoreStoredAnswer(url, paneKey(paneId, machineId));
+  if (answer === undefined || (answer.body.source === "grok-transcript" && !namesSession(paneId, machineId))) return undefined;
+  return answer.session === settledSession(paneKey(paneId, machineId)) ? answer.body : undefined;
 }
 
 interface PressRead { at: number; pane: string; session: string | undefined; controller: AbortController; read: Promise<ConversationResponse>; answer?: ConversationResponse }
@@ -239,7 +285,7 @@ export function prefetchPaneConversation(paneId: string, machineId: string, prom
   const cached = currentAnswer(url, pane)?.body;
   const historyId = cached?.source === "scrollback" ? undefined : cached?.history_id;
   const controller = new AbortController();
-  const pressed: PressRead = { controller, at: performance.now(), pane, session: sessionNow(pane), read: fetchPaneConversation(paneId, machineId, { prompts, history_id: historyId, fresh: true, signal: controller.signal }) };
+  const pressed: PressRead = { controller, at: performance.now(), pane, session: sessionNow(pane), read: fetchPaneConversation(paneId, machineId, { prompts, history_id: historyId, fresh: true, unstored: true, signal: controller.signal }) };
   pressed.read.then((answer) => { pressed.answer = answer; }, () => { if (pressReads.get(url) === pressed) pressReads.delete(url); });
   pressReads.set(url, pressed);
   setTimeout(() => { if (pressReads.get(url) === pressed) pressReads.delete(url); }, PRESS_READ_MS);
@@ -275,6 +321,7 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   const read = ++newestReads;
   if (polled) lastNewestRead.set(url, read);
   if (plain !== undefined) lastNewestRead.set(plain, read);
+  if (polled && !page.unstored && !conversationAnswers.has(url) && session !== undefined) await storedWithin(url, pane);
   const known = polled ? currentAnswer(url, pane) : undefined;
   const { response, body } = await withChatReadDeadline(async (signal) => {
     const response = await host.panes.readPage(url, { signal, historyId: page.history_id, etag: known?.etag });
@@ -292,6 +339,7 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
     if (plain !== undefined && lastNewestRead.get(plain) === read) lastNewestRead.delete(plain);
     if (cause instanceof ApiError && cause.status === 409 && sessionNow(pane) === session) {
       for (const [cached, answer] of conversationAnswers) if (cached === url || answer.pane === pane) conversationAnswers.delete(cached);
+      forgetStoredPane(pane);
     }
     throw cause;
   });
@@ -314,8 +362,10 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   if (etag !== null) {
     const bytes = conversationAnswerBytes(body, response.headers.get("content-length"), response.headers.get("content-encoding"));
     if (bytes <= CONVERSATION_ANSWER_MAX_BYTES) {
-      const answer = { etag, body, bytes, pane, session };
+      const settled = settledSession(pane);
+      const answer = { etag, body, bytes, pane, session: settled };
       conversationAnswers.set(url, answer);
+      if (settled !== undefined && body.source !== "scrollback") storeConversationAnswer({ url, pane, session: settled, etag, body, bytes });
       if (plain !== undefined && ownsPlain) {
         conversationAnswers.delete(plain);
         conversationAnswers.set(plain, answer);

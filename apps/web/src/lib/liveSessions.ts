@@ -100,6 +100,17 @@ export function sessionNow(key: string): string | undefined {
   return move === undefined ? session : `${move}\u0000${session ?? ""}`;
 }
 
+/**
+ * The pane's session as the last roster settled it, whatever move is in flight. A `session-changed` frame names no
+ * pane (any tab opened or closed on the PC sends one), so the strict `sessionNow` token of a move must not
+ * invalidate every pane's cached conversation: a cached page is shown under its own settled session, and a pane
+ * whose session really changed fails this comparison once the roster settles.
+ */
+export function settledSession(key: string): string | undefined {
+  const split = key.indexOf("\u0000");
+  return scopes.get(key.slice(0, split))?.get(key.slice(split + 1))?.session;
+}
+
 export function namesSession(paneId: string, machineId: string): boolean {
   return !moving.has(machineId) && scopes.get(machineId)?.get(paneId)?.named === true;
 }

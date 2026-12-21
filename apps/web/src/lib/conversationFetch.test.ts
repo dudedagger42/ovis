@@ -1277,3 +1277,32 @@ it("cancels a terminal fallback's pending read with its screen", async () => {
   await tracked.done(1);
   expect(reads).toBe(1);
 });
+
+describe("a cached page across a session-changed frame", () => {
+  it("stays shown while any move is in flight, and goes only when the pane's own session changed", async () => {
+    const observe = (value: string) => observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "L1", panes: [
+      { pane_id: "keep", terminal_id: "t", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value } },
+    ] } }], paneSessionEvents());
+    globalThis.fetch = (() => Promise.resolve(Response.json({ source: "claude-transcript", history_id: "H", turns: [] }, { headers: { etag: "\"H\"" } }))) as unknown as typeof fetch;
+    observe("A");
+    await fetchPaneConversation("keep", "local", { prompts: 10 });
+    expect(peekPaneConversation("keep", "local", 10)?.history_id).toBe("H");
+    paneSessionsMoving("local"); // a frame that names no pane: some other tab opened
+    expect(peekPaneConversation("keep", "local", 10)?.history_id).toBe("H");
+    observe("A");
+    expect(peekPaneConversation("keep", "local", 10)?.history_id).toBe("H");
+    observe("B"); // this pane's own conversation changed
+    expect(peekPaneConversation("keep", "local", 10)).toBeUndefined();
+  });
+
+  it("never shows a page under another herdr lifetime", async () => {
+    const observe = (lifetime: string) => observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: lifetime, panes: [
+      { pane_id: "life", terminal_id: "t", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value: "A" } },
+    ] } }], paneSessionEvents());
+    globalThis.fetch = (() => Promise.resolve(Response.json({ source: "claude-transcript", history_id: "H", turns: [] }, { headers: { etag: "\"H\"" } }))) as unknown as typeof fetch;
+    observe("L1");
+    await fetchPaneConversation("life", "local", { prompts: 10 });
+    observe("L2");
+    expect(peekPaneConversation("life", "local", 10)).toBeUndefined();
+  });
+});
