@@ -65,7 +65,7 @@ it("takes no Enter-only send over Claude's grey suggestion of the same words", a
 
 const white = (row: string) => screenWith(`❯ \u001b[38;2;255;255;255m${row}\u001b[0m`);
 
-it.each([["another word break", "nowhere", "now here"], ["a slash command", "/compact", "/compact"], ["a trailing @file", "read @notes.md", "read @notes.md"]])("takes no Enter-only send over %s", async (_name, message, boxed) => {
+it.each([["another word break", "nowhere", "now here"], ["a slash command", "/compact", "/compact"], ["a trailing @file", "read @notes.md", "read @notes.md"], ["a trailing backslash", "C:\\temp\\", "C:\\temp\\"]])("takes no Enter-only send over %s", async (_name, message, boxed) => {
   const d = await claudePane(white(boxed));
   await d.send(message);
   expect(d.writes).not.toEqual(["keys Enter"]);

@@ -552,11 +552,13 @@ const claudeBoxHoldsUsers = (live: string, colors: string | null, message: strin
 /**
  * Whether a message may go by Enter alone over text already in Claude Code's box. A command would go with no record of
  * it (prepareCommandSend comes later), and a trailing `@file` typed there may have its suggestions open, where Enter
- * picks the file (closeMention); the text read drops the space that would have closed them.
+ * picks the file (closeMention); the text read drops the space that would have closed them. After a trailing backslash
+ * Claude's Enter adds a line instead of sending (closeBackslash).
  */
 const enterAloneSends = (pane: HerdrPane | null | undefined, message: string): boolean => {
   const trimmed = message.trim();
-  return !trimmed.startsWith("/") && closeMention(trimmed) === trimmed && !(pane && prepareCommandSend(pane, message));
+  return !trimmed.startsWith("/") && closeMention(trimmed) === trimmed
+    && closeBackslash("claude", trimmed) === trimmed && !(pane && prepareCommandSend(pane, message));
 };
 
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
