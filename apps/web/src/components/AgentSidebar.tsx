@@ -37,7 +37,7 @@ import { PanePressContext } from "../lib/paneSubmitContext.ts";
 import { registerPickedClose } from "../lib/agentPicks.ts";
 import { clearAgentStep, publishAgentRows, type AgentTarget } from "../lib/adjacentTarget.ts";
 import { closePane, renamePane } from "../lib/api.ts";
-import { applyPaneLabels, paneLabelKey, settledPaneLabels, type PaneLabelOverrides } from "../lib/paneLabelOverrides.ts";
+import { applyPaneLabels, PANE_LABEL_SETTLE_MS, paneLabelKey, settledPaneLabels, type PaneLabelOverrides } from "../lib/paneLabelOverrides.ts";
 import { RenameDialog } from "./RenameDialog.tsx";
 import { isMacPlatform } from "../lib/shortcutBindings.ts";
 import { modalOpenBesides } from "../lib/shortcuts.ts";
@@ -516,7 +516,7 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
   // a name typed in the Rename dialog shows at once, until the roster says it too
   const [labels, setLabels] = useState<PaneLabelOverrides>(new Map());
   const structure = useMemo(() => applyPaneLabels(optimistic, labels), [optimistic, labels]);
-  useEffect(() => { setLabels((held) => settledPaneLabels(optimistic, held)); }, [optimistic]);
+  useEffect(() => { setLabels((held) => settledPaneLabels(optimistic, held, Date.now())); }, [optimistic]);
   const [now, setNow] = useState(() => Date.now());
   const ownListId = useId();
   const listId = givenListId ?? ownListId;
@@ -549,8 +549,13 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
     const { machine, entry } = row;
     const key = paneLabelKey(machine.id, entry.pane.pane_id);
     const before = labels.get(key);
-    setLabels((held) => new Map(held).set(key, label === "" ? null : label));
-    return renamePane(entry.pane.pane_id, label, machine.id).catch((reason: unknown) => {
+    const was = (entry.pane.label ?? "").trim() || null;
+    setLabels((held) => new Map(held).set(key, { label: label === "" ? null : label, was: before?.was ?? was, settledAt: null }));
+    return renamePane(entry.pane.pane_id, label, machine.id).then(() => {
+      setLabels((held) => { const own = held.get(key); return own === undefined ? held : new Map(held).set(key, { ...own, settledAt: Date.now() }); });
+      // a roster that never moves (the same label again) lets go too
+      globalThis.setTimeout(() => setLabels((held) => settledPaneLabels(optimistic, held, Date.now())), PANE_LABEL_SETTLE_MS + 100);
+    }, (reason: unknown) => {
       setLabels((held) => { const next = new Map(held); if (before === undefined) next.delete(key); else next.set(key, before); return next; });
       throw reason;
     });

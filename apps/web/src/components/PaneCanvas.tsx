@@ -492,8 +492,8 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   type MenuUse = (name: "split_by_menu" | "close_pane_by_menu") => void;
   const layoutItems = (target: HerdrPane, use: MenuUse): RowMenuItem[] => [
     // herdr-core names no pane, and swaps, zooms and resizes none (lib/machineContext.tsx `arrange`)
-    ...(!appLayout.arrange ? [] : [{ id: "rename", label: t("Rename pane"), icon: Pencil, run: () => setRenaming(target) }]),
-    ...(appLayout.arrange && target.label ? [{ id: "clear-name", label: t("Clear pane name"), icon: Eraser, run: () => run(() => api.renamePane(target.pane_id, "")) }] : []),
+    ...(!(appLayout.arrange || appLayout.paneName) ? [] : [{ id: "rename", label: t("Rename pane"), icon: Pencil, run: () => setRenaming(target) }]),
+    ...((appLayout.arrange || appLayout.paneName) && target.label ? [{ id: "clear-name", label: t("Clear pane name"), icon: Eraser, run: () => run(() => api.renamePane(target.pane_id, "")) }] : []),
     ...(appLayout.arrange && pane && target.pane_id !== pane.pane_id ? [{ id: "swap-focused", label: t("Swap with focused pane"), icon: ArrowLeftRight,
       run: () => run(() => api.swapPaneWith(pane.pane_id, target.pane_id)) }] : []),
     ...(!appLayout.split || target.own_tab ? [] : [

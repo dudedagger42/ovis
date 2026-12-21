@@ -216,11 +216,18 @@ describe("AgentSidebar phone sheet live row", () => {
     });
 
     it("offers no Rename… to a watching device, or where the PC's layout names no pane", async () => {
-      await page.render(renameView({ watching: true }));
-      await openRowMenu();
-      expect(all('.row-sheet button[data-item="rename-agent"]')).toHaveLength(0);
-      await page.render(renameView({ arrange: false }));
-      expect(all('.row-sheet button[data-item="rename-agent"]')).toHaveLength(0);
+      const offered = async (props: Parameters<typeof renameView>[0]): Promise<number> => {
+        await page.render(renameView(props));
+        await openRowMenu();
+        const count = all('.row-sheet button[data-item="rename-agent"]').length;
+        await act(async () => { page.window.document.dispatchEvent(new page.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+        return count;
+      };
+      expect(await offered({ watching: true })).toBe(0);
+      expect(await offered({ arrange: false })).toBe(0);
+      // a core the Herdr app arranges still names a pane: its own label
+      expect(await offered({ arrange: false, paneName: true })).toBe(1);
+      expect(await offered({})).toBe(1);
     });
   });
 

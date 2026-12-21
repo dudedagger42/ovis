@@ -698,13 +698,6 @@ describe("herdr-core adapter", () => {
     expect(await failure(paneSendText("t9", "x", socket))).toBe("pane_not_found");
   });
 
-  it("still names a pane where the Herdr app arranges the core: the name is a label of its own", async () => {
-    const labeled: unknown[] = [];
-    const { socket } = await setup([terminal("t1")], { "terminal.label": (params) => { labeled.push(params); return {}; } });
-    await herdrRpc("pane.rename", { pane_id: "t1", label: "logs" }, socket);
-    expect(labeled).toEqual([{ terminal: "t1", labels: { "ovis.pane": "logs" } }]);
-  });
-
   it("tells nothing about another hc machine's terminals and types into none of them (#2768)", async () => {
     let channel = 0;
     const typed: unknown[] = [];
@@ -3062,6 +3055,17 @@ describe("herdr-core adapter, Ovis's layout document", () => {
     expect((await paneGet("t1", socket)).label).toBe("logs");
     await herdrRpc("pane.rename", { pane_id: "t1", label: null }, socket);
     expect((await paneGet("t1", socket)).label).toBe("shell");
+  });
+
+  it("still names a pane where the Herdr app arranges the core, its document written: the name is a label of its own", async () => {
+    const store = documents();
+    store.docs.set("herdr-app", { value: { spaces: [] }, version: 1 });
+    const { socket, terminals } = await core([terminal("t1", { name: "shell" })], store);
+    await expect(workspaceRename("s1", "x", socket)).rejects.toMatchObject({ code: "unsupported" });
+    await herdrRpc("pane.rename", { pane_id: "t1", label: "logs" }, socket);
+    expect(terminals[0]!.labels).toMatchObject({ "ovis.pane": "logs" });
+    expect(store.writes).toEqual([]);
+    expect((await ping(socket)).layout).toMatchObject({ rename: false, arrange: false, pane_name: true });
   });
 
   // What each layout method asks hc today, in order: the behaviour of record for moving the layout

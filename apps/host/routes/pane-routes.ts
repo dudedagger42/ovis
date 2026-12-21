@@ -22,6 +22,7 @@ import { CLAUDE_REWIND_OPEN_MESSAGE } from "../dialogs/claude.ts";
 import { expandedDirectory } from "../services/files/directories.ts";
 import { ConversationDiagnostics } from "../panes/conversation-diagnostics.ts";
 import type { ApprovalHub } from "../approvals/hub.ts";
+import { codexCommands } from "../agents/codex/codex-send.ts";
 
 const conversationDiagnostics = new ConversationDiagnostics();
 
@@ -104,6 +105,17 @@ function pagePromptsOf(raw: string | null): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined;
 }
 
+/** `thread/name/set` for a Codex pane's own thread (codex-command.ts `rename`); a failure leaves the pane's name as it was set. */
+async function nameCodexThread(paneId: string, name: string): Promise<void> {
+  try {
+    const pane = await paneGet(paneId, undefined, LOOK_MS);
+    if (pane.agent !== "codex") return;
+    await codexCommands.send({ pane, mayWrite: () => true }, { agent: "codex", kind: "rename", name });
+  } catch {
+    // the pane's name is the rename; the conversation's title follows where Codex answers
+  }
+}
+
 export async function handlePaneRequest(request: Request, url: URL, pathname: string, options: PaneStores, agents: AgentController): Promise<Response | null> {
 
   if (pathname === "/api/pane/rename") {
@@ -115,6 +127,8 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     if (typeof payload.label !== "string") return badRequest("missing_label", "label is required");
     try {
       await paneRename(payload.pane_id, payload.label.length === 0 ? null : payload.label);
+      // best effort, never typed: a Codex pane with a conversation Ovis serves takes the name as its thread's too
+      if (payload.label.trim() !== "") void nameCodexThread(payload.pane_id, payload.label.trim());
       return jsonResponse({ ok: true });
     } catch (error) {
       return errorResponse(error);
