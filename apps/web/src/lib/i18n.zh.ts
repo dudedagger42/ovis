@@ -316,6 +316,8 @@ const BASE: Record<string, string> = {
   "Alerts on while this tab is open (closed-app alerts need https, and on iPhone the home-screen app). Tap to turn them off": "此标签页打开期间会收到提醒（关闭应用后的提醒需要 https，在 iPhone 上还需使用主屏幕应用）。点按可关闭",
 
   "Rename pane": "重命名窗格",
+  "Rename agent": "重命名智能体",
+  "Agent name": "智能体名称",
   "Branch": "分支",
   "Opening…": "正在打开…",
   "Detached HEAD": "游离 HEAD",

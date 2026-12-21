@@ -314,6 +314,8 @@ const BASE: Record<string, string> = {
   "Alerts on while this tab is open (closed-app alerts need https, and on iPhone the home-screen app). Tap to turn them off": "このタブを開いている間は通知が届きます (アプリを閉じた後の通知には https が必要で、iPhone ではホーム画面のアプリである必要があります)。タップするとオフになります",
 
   "Rename pane": "ペインの名前を変更",
+  "Rename agent": "エージェントの名前を変更",
+  "Agent name": "エージェント名",
   "Branch": "ブランチ",
   "Opening…": "開いています…",
   "Detached HEAD": "分離した HEAD",

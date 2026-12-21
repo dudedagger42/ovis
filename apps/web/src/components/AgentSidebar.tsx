@@ -1,7 +1,7 @@
 import { hasOngoingWork, hasStatusMark, isAgentBusy } from "../../../../packages/protocol/agent-status.ts";
 import { machineOnline, machineSessionEnded } from "../lib/relay/pcSession.ts";
 import { memo, type RefObject, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowDownAZ, ArrowDownUp, ArrowDownZA, BellOff, ChevronDown, ChevronRight, Clock, ClockArrowDown, ClockArrowUp, Ellipsis, Hourglass, Layers, Lock, Pin, Rows3, Terminal, X } from "lucide-react";
+import { ArrowDownAZ, ArrowDownUp, ArrowDownZA, BellOff, ChevronDown, ChevronRight, Clock, ClockArrowDown, ClockArrowUp, Ellipsis, Hourglass, Layers, Lock, Pencil, Pin, Rows3, Terminal, X } from "lucide-react";
 
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
@@ -36,7 +36,9 @@ import { PANE_DRAG_TYPE, paneDragData } from "../lib/split.ts";
 import { PanePressContext } from "../lib/paneSubmitContext.ts";
 import { registerPickedClose } from "../lib/agentPicks.ts";
 import { clearAgentStep, publishAgentRows, type AgentTarget } from "../lib/adjacentTarget.ts";
-import { closePane } from "../lib/api.ts";
+import { closePane, renamePane } from "../lib/api.ts";
+import { applyPaneLabels, paneLabelKey, settledPaneLabels, type PaneLabelOverrides } from "../lib/paneLabelOverrides.ts";
+import { RenameDialog } from "./RenameDialog.tsx";
 import { isMacPlatform } from "../lib/shortcutBindings.ts";
 import { modalOpenBesides } from "../lib/shortcuts.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
@@ -391,7 +393,7 @@ interface AgentItemProps {
   muted: boolean;
   locked: boolean;
   watching: boolean;
-  actions: RefObject<{ pickRow(row: AgentRow, range: boolean): void; clearPicks(): void; onSelect: AgentSidebarProps["onSelect"] }>;
+  actions: RefObject<{ pickRow(row: AgentRow, range: boolean): void; clearPicks(): void; rename: ((row: AgentRow) => void) | null; onSelect: AgentSidebarProps["onSelect"] }>;
   menuOpen: boolean;
   setMenu: (menu: PinMenu | null) => void;
   sheet: boolean;
@@ -477,6 +479,7 @@ const AgentItem = memo(function AgentItem({ base, agent, agentLabel, count, rowT
         event.preventDefault();
         actions.current.pickRow(row, event.shiftKey);
       }}
+      onDoubleClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && online && actions.current.rename !== null) actions.current.rename(row); }}
       onPointerEnter={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`agent-sidebar:${machine.id}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machine.id, pane.pane_id)); }}
       onPointerLeave={() => cancelHoverPrefetch()}
       onFocus={() => { if (online && !selected && pane.agent != null) scheduleHoverPrefetch(`agent-sidebar:${machine.id}:${pane.pane_id}`, () => warmPaneSwitch(pressPane, machine.id, pane.pane_id)); }}
@@ -509,7 +512,11 @@ const AgentItem = memo(function AgentItem({ base, agent, agentLabel, count, rowT
 
 export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure, selectedMachineId, selectedPaneId, stateWord, watching = false, foldRequest = null, listId: givenListId, onSelect, tabActions, appLayout, alone = false }: AgentSidebarProps) {
   const t = useT();
-  const structure = useOptimisticMachines(rawStructure);
+  const optimistic = useOptimisticMachines(rawStructure);
+  // a name typed in the Rename dialog shows at once, until the roster says it too
+  const [labels, setLabels] = useState<PaneLabelOverrides>(new Map());
+  const structure = useMemo(() => applyPaneLabels(optimistic, labels), [optimistic, labels]);
+  useEffect(() => { setLabels((held) => settledPaneLabels(optimistic, held)); }, [optimistic]);
   const [now, setNow] = useState(() => Date.now());
   const ownListId = useId();
   const listId = givenListId ?? ownListId;
@@ -536,6 +543,18 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
   const ownMenu = useAgentOwnMenu(structure, watching);
   const structuralRows = useMemo(() => new Map(ownMenu.allRows.map((row) => [sidebarPinKey(row.machine.id, row.entry.pane.pane_id), row])), [ownMenu.allRows]);
   const machines = useOptimisticMachines(useRosterMachines(structure, structuralRows.size > 0));
+  const [renaming, setRenaming] = useState<AgentRow | null>(null);
+  const canRename = (row: AgentRow): boolean => !watching && row.machine.view_only !== true && machineOnline(row.machine) && appLayout?.(row.machine.id).arrange !== false;
+  const renameRow = (row: AgentRow, label: string): Promise<void> => {
+    const { machine, entry } = row;
+    const key = paneLabelKey(machine.id, entry.pane.pane_id);
+    const before = labels.get(key);
+    setLabels((held) => new Map(held).set(key, label === "" ? null : label));
+    return renamePane(entry.pane.pane_id, label, machine.id).catch((reason: unknown) => {
+      setLabels((held) => { const next = new Map(held); if (before === undefined) next.delete(key); else next.set(key, before); return next; });
+      throw reason;
+    });
+  };
   const { pinned, muted, locked, togglePin } = ownMenu;
   // which `$name` tokens herdr's own sidebar draws, from this server's herdr config (apps/host/herdr-host/herdr-sidebar.ts)
   const rowTokens = useSyncExternalStore(subscribeAgentRowTokens, currentAgentRowTokens, currentAgentRowTokens);
@@ -765,8 +784,9 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
     if (next.has(key)) next.delete(key); else next.add(key);
     setPicks(next);
   };
-  const rowActions = useRef({ pickRow, clearPicks, onSelect });
-  useLayoutEffect(() => { rowActions.current = { pickRow, clearPicks, onSelect }; });
+  const startRename = (row: AgentRow): void => { if (canRename(row)) setRenaming(row); };
+  const rowActions = useRef({ pickRow, clearPicks, rename: startRename as ((row: AgentRow) => void) | null, onSelect });
+  useLayoutEffect(() => { rowActions.current = { pickRow, clearPicks, rename: startRename, onSelect }; });
   const closePicked = async (): Promise<void> => {
     const targets = closingPicks ?? [];
     // Tombstone each picked pane immediately and close them all in parallel (1 RTT instead of N sequential awaits).
@@ -1185,10 +1205,12 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
       items={agentTabMoveItems(moveTargets(menuRow), (workspaceId) => { void tabActions.moveTabToWorkspace({ machineId: menuRow.machine.id, tabId: menuRow.entry.pane.tab_id, workspaceId, notice: true }).catch(() => undefined); })} />}
     {menu && !menu.workspaces && menuShown && <RowMenu key="agent" anchor={menu.anchor} point={menu.point} restoreFocusTo={menu.previousFocus} title={menuShown.title} subtitle={menuShown.place} alert={menuBlocked ?? undefined} detail={menuShown.tokens.join(" · ") || undefined} onClose={closeMenu}
       header={<span className="row-menu-target"><span className="row-menu-target-name" title={menuShown.title}>{menuShown.title}</span>{menuShown.place && <span className="row-menu-target-place" title={menuShown.place}>{menuShown.place}</span>}</span>}
-      items={withPickItems(menuRow, withTabItems(menuRow, menuRow === undefined ? [] : ownMenu.items(menuRow, {
+      items={withPickItems(menuRow, withTabItems(menuRow, menuRow === undefined ? [] : [...(!canRename(menuRow) ? [] : [{ id: "rename-agent", label: t("Rename…"), icon: Pencil, run: () => startRename(menuRow) }]), ...ownMenu.items(menuRow, {
         pin: () => runPin(menu),
         // a named group folded shut opens when an agent moves into it, so the agent stays in sight
         grouped: (name) => { if (groupFolds.includes(name)) toggleGroupFold(name); },
-      })))} />}
+      })]))} />}
+    {renaming && <RenameDialog title={`${t("Rename agent")} · ${describe(renaming).title}`} field={t("Agent name")} initial={renaming.entry.pane.label ?? ""} placeholder={displayPaneTitle(renaming.entry.pane)} maxLength={80}
+      onClose={() => setRenaming(null)} onSave={(label) => renameRow(renaming, label)} />}
   </section>;
 });

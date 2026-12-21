@@ -45,7 +45,8 @@ const one = (selector: string) => {
 const rowOf = (id: string) => one(`[data-machine="local"][data-pane="${id}"]`);
 const label = (element: { textContent: string | null }) => element.textContent ?? "";
 const pointer = (element: ReturnType<typeof one>, type: "pointerover" | "pointerout") => element.dispatchEvent(new page.window.PointerEvent(type, { bubbles: true }));
-const menuItems = () => all('.row-sheet button[data-item]');
+// Rename… leads every online row's menu; "the agent's rename" below tests it, the other lists leave it out
+const menuItems = () => all('.row-sheet button[data-item]:not([data-item="rename-agent"])');
 const menuItem = (id: string) => one(`.row-sheet button[data-item="${id}"]`);
 const openRowMenu = () => act(async () => { one(`[data-machine="local"][data-pane="${paneId}"] .row-menu-toggle`).click(); });
 const expanded = (element: { getAttribute(name: string): string | null }): boolean => {
@@ -183,6 +184,43 @@ describe("AgentSidebar phone sheet live row", () => {
       await openRowMenu();
       expect(menuItems().map((item) => [item.dataset.item, item.getAttribute("aria-disabled")]).slice(-1)).toEqual([["new-agent-tab", "true"]]);
       expect(ids()).not.toContain("close-tab");
+    });
+  });
+
+  describe("the agent's rename", () => {
+    const renameView = (props: { watching?: boolean; arrange?: boolean } = {}) => <SettingsProvider>
+      <AgentSidebar machines={roster()} selectedMachineId="local" selectedPaneId={null} watching={props.watching ?? false} stateWord={(machine) => machine.state} onSelect={() => {}}
+        appLayout={() => ({ rename: true, split: true, move: true, arrange: props.arrange ?? true, worktrees: true })} />
+    </SettingsProvider>;
+    const titleOf = () => label(rowOf(paneId).querySelector(".agent-row")!);
+
+    it("renames the pane from the row menu, shows the name at once and restores the default on an empty one", async () => {
+      const calls: unknown[] = [];
+      const fetched = spyOn(globalThis, "fetch").mockImplementation((async (_url: unknown, init?: { body?: string }) => {
+        calls.push(JSON.parse(init?.body ?? "{}"));
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+      }) as unknown as typeof fetch);
+      try {
+        await page.render(renameView());
+        await openRowMenu();
+        await act(async () => { page.window.document.querySelector<HTMLButtonElement>('.row-sheet button[data-item="rename-agent"]')!.click(); });
+        const input = page.window.document.querySelector<HTMLInputElement>(".pane-rename-form input")!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(page.window.HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed agent");
+          input.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+        });
+        await act(async () => { page.window.document.querySelector(".pane-rename-form")!.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true })); });
+        expect(calls).toContainEqual({ pane_id: paneId, label: "Renamed agent" });
+        expect(titleOf()).toContain("Renamed agent");
+      } finally { fetched.mockRestore(); }
+    });
+
+    it("offers no Rename… to a watching device, or where the PC's layout names no pane", async () => {
+      await page.render(renameView({ watching: true }));
+      await openRowMenu();
+      expect(all('.row-sheet button[data-item="rename-agent"]')).toHaveLength(0);
+      await page.render(renameView({ arrange: false }));
+      expect(all('.row-sheet button[data-item="rename-agent"]')).toHaveLength(0);
     });
   });
 
