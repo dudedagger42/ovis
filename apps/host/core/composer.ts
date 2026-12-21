@@ -307,6 +307,8 @@ export async function freeAgentInput(paneId: string, agent: string | null, ident
 
 const CODEX_ENTER_RETRIES = 3;
 const CODEX_ENTER_POLL_MS = 500;
+/** the first look at Codex's box after the Enter: the common answer is that the Enter was taken */
+const CODEX_ENTER_EARLY_MS = 100;
 const norm = (text: string): string => text.replace(/[\s\u00a0]+/g, " ").trim();
 
 /**
@@ -728,11 +730,19 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
     const confirmCodexEnter = async (message: string): Promise<void> => {
       if (fromTerminal || !(options.codexEnterConfirm ?? process.platform === "win32")) return;
       const poll = options.codexEnterPollMs ?? CODEX_ENTER_POLL_MS;
+      const wait = (ms: number) => options.submitWait ? options.submitWait(ms) : Bun.sleep(ms);
       for (let round = 0; ; round++) {
         let holds: boolean;
         try {
-          await (options.submitWait ? options.submitWait(poll) : Bun.sleep(poll));
+          // A Codex that took the Enter has emptied its box within a frame or two: look once early, and answer the send then.
+          // Only a box still holding the message waits out the rest of the window, where the Enter may be pressed again.
+          const early = Math.min(poll, CODEX_ENTER_EARLY_MS);
+          await wait(early);
           holds = await codexBoxHolds(paneId, message) === "mine";
+          if (holds && poll > early) {
+            await wait(poll - early);
+            holds = await codexBoxHolds(paneId, message) === "mine";
+          }
         } catch { return; }
         if (!holds) return;
         if (round >= CODEX_ENTER_RETRIES) throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);

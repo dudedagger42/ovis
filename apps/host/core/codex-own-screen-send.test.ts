@@ -164,6 +164,24 @@ it("presses Enter again when Codex swallowed the first one after a long paste, t
   expect(enters()[0]!.params["keys"]).toEqual(["Enter"]);
 });
 
+it("answers as soon as Codex's box is empty at the first look, and waits out the rest of the window only while it holds the send", async () => {
+  const waits: number[] = [];
+  const timed = () => createSubmitText({
+    options: { submitDelayMs: 0, codexEnterPollMs: 500, codexEnterConfirm: true, submitWait: async (ms) => { waits.push(ms); } }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+    SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+  })("w:p1", longMessage, longMessage, Date.now()).catch((error: unknown) => error);
+  // the Enter was taken: one look after 100 ms, no 500 ms sleep
+  boxRead("composer-ultra-empty-100");
+  expect(await timed()).toBeUndefined();
+  expect(waits).toEqual([100]);
+  // swallowed once: the early look sees the send, the window's remainder passes, then one Enter
+  waits.length = 0;
+  pasting("[Pasted Content 4200 chars]", () => true);
+  expect(await timed()).toBeUndefined();
+  expect(waits).toEqual([100, 400, 100]);
+  expect(enters()).toHaveLength(1);
+});
+
 it("answers pasted_not_sent after three more Enters when the box still holds the send, so the draft stays", async () => {
   pasting("[Pasted Content 4200 chars]", () => false);
   const refused = await sendLong();
