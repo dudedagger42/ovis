@@ -178,7 +178,7 @@ export class PaneLifetimes {
 
   /**
    * A page that never proved a herdr (loaded as the server restarted: its first read names none) keeps the message box's
-   * draft and lenses under the herdr their stored state was written for, as it does across a blip. Routing them to memory
+   * draft and lenses under the herdr their stored state was written for. Routing them to memory
    * would hide the saved draft, and send what is typed meanwhile to Recover unsent text once the same herdr is named. If
    * another is named, observe moves the stored state, with what was typed meanwhile, to recovery as before. Held input,
    * unconfirmed rows and terminal lines stay in memory until a herdr is proven.
