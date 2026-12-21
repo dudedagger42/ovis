@@ -89,7 +89,8 @@ export function claudePendingTarget(paneId: string) {
   const confirm = async (dialog?: () => Promise<boolean>): Promise<boolean> => {
     const only = async (): Promise<number | null> => {
       const front = await claudeProcesses(paneId).catch(() => []);
-      if (front.length !== 1 || await claudeForegroundSession(front).catch(() => null) !== null) return null;
+      // strict: a record that cannot be read is no proof that Claude has named no session
+      if (front.length !== 1 || await claudeForegroundSession(front, undefined, undefined, true).catch(() => "unknown") !== null) return null;
       return front[0]!.pid;
     };
     const pid = await only();
@@ -101,7 +102,8 @@ export function claudePendingTarget(paneId: string) {
     pendingPins.set(paneId, pid);
     if (!dialog) return true;
     if (!await dialog() || !current()) return false;
-    return await only() === pid && current() && await dialog() && current();
+    // the pid is read again last: another Claude can take the pane while the dialog is read
+    return await only() === pid && current() && await dialog() && current() && await only() === pid;
   };
   return { current, confirm };
 }

@@ -703,12 +703,14 @@ export async function attachClientJob(
  * The session a pane's one Claude process names in its own PID record, which Claude rewrites when
  * /clear or /resume switches it to another session in the same process, or, for a `claude attach`
  * client, the session of the job it opened (claudeAttachSession); null when the pane has no single
- * Claude process or neither can be trusted (claudeProcessSession).
+ * Claude process or neither can be trusted (claudeProcessSession). With `strict`, null says there is
+ * verifiably no record: a lookup that could not tell throws.
  */
 export async function claudeForegroundSession(
   processes: readonly { pid: number; name?: string | null; argv0?: string | null; argv?: readonly string[] | null }[],
   home = userHome(),
   capture?: RecordGuard,
+  strict = false,
 ): Promise<string | null> {
   const claude = processes.filter((entry) => isClaudeProcess({ name: entry.name ?? undefined, argv0: entry.argv0 ?? undefined, argv: entry.argv ?? undefined }));
   if (claude.length !== 1) return null;
@@ -717,9 +719,11 @@ export async function claudeForegroundSession(
     const dir = await processClaudeConfigDir(only.pid, only.argv ?? [only.argv0 ?? only.name ?? ""], home) || defaultClaudeConfigDir(home);
     // a `claude attach` client keeps no PID record: its job's state names the session it shows (#1876)
     const attach = await attachClientJob(dir, only.pid, only.argv);
+    if (attach !== null && strict) throw new Error("a claude attach client's session is its job's");
     if (attach !== null) return attach.job === null ? null : await claudeJobSession(dir, attach.job, capture);
-    return (await claudeProcessRecord(home, only.pid, dir, process.platform, recentProcessTable, "none", "interactive", capture))?.sessionId ?? null;
-  } catch {
+    return (await claudeProcessRecord(home, only.pid, dir, process.platform, recentProcessTable, strict ? "throw" : "none", "interactive", capture))?.sessionId ?? null;
+  } catch (error) {
+    if (strict) throw error;
     // two stores claim the process, or one cannot be read: no session to pin
     return null;
   }
