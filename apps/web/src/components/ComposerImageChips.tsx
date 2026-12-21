@@ -4,6 +4,9 @@ import { useT } from "../lib/i18n.ts";
 import { COMPOSER_CHIPS_CLS } from "./composerClasses.ts";
 import { ImageChipThumb } from "./Markdown.tsx";
 
+/** opaque, so the box's own label text under the chip never shows through (the tint alone is translucent) */
+const CHIP_PAINT = { backgroundColor: "var(--bg)", backgroundImage: "linear-gradient(var(--accent-tint), var(--accent-tint))" } as const;
+
 /** An image of the draft, drawn over its `[Image #n]` label: `start`..`end` in the box's field text. */
 export interface ComposerChip { start: number; end: number; n: number; src: string | undefined }
 
@@ -42,7 +45,7 @@ export function ComposerImageChips({ field, chips, boxRef, onRemove }: {
     pieces.push(field.slice(at, chip.start));
     const label = t("[Image #{n}]", { n: chip.n });
     pieces.push(
-      <span key={chip.start} className="composer-chip relative rounded-pill bg-[linear-gradient(var(--accent-tint),var(--accent-tint)),var(--bg)] [box-shadow:0_0_0_1px_var(--border)] [box-decoration-break:clone]" data-image-chip={chip.n}>
+      <span key={chip.start} className="composer-chip relative py-[0.15em] rounded-pill [box-shadow:0_0_0_1px_var(--border)] [box-decoration-break:clone]" data-image-chip={chip.n} style={CHIP_PAINT}>
         {field.slice(chip.start, chip.end)}
         <span className="absolute inset-y-0 left-0 right-0 flex items-center gap-[var(--space-1)] pl-[var(--space-1)] text-text-strong font-mono text-[0.85em] whitespace-nowrap">
           <ImageChipThumb src={chip.src} />
