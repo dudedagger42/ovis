@@ -232,30 +232,59 @@ const SCREEN = (effort: string, set = "") => [
   "❯",
 ].join("\n");
 
+/** what pane-control reports of a screen: its model and effort, both marked as read off it */
+const fromScreen = (screen: string) => {
+  const read = claudeScreenSetting(screen, LISTED);
+  if (!read) return { model: null, effort: null };
+  const { results, ...shown } = read;
+  return { ...shown, screen: { model: true, effort: true, results } };
+};
+
 it("reads the model and effort off Claude's screen before its first turn, the last /effort result winning over the header", () => {
-  expect(claudeScreenSetting(SCREEN("medium"), LISTED)).toEqual({ model: "claude-opus-5-5", effort: "medium" });
-  expect(claudeScreenSetting(SCREEN("medium", "high"), LISTED)).toEqual({ model: "claude-opus-5-5", effort: "high" });
-  expect(claudeScreenSetting(SCREEN("high"), LISTED)).toEqual({ model: "claude-opus-5-5", effort: "high" });
+  const opus = (effort: string, results: number) => ({ model: "claude-opus-5-5", effort, results });
+  expect(claudeScreenSetting(SCREEN("medium"), LISTED)).toEqual(opus("medium", 0));
+  expect(claudeScreenSetting(SCREEN("medium", "high"), LISTED)).toEqual(opus("high", 1));
+  expect(claudeScreenSetting(SCREEN("high"), LISTED)).toEqual(opus("high", 0));
   expect(claudeScreenSetting("no header here\n❯", LISTED)).toBeNull();
 });
 
-it("confirms an effort pick from the screen where there is no transcript: not from what stood before it", async () => {
+it("confirms an effort pick from the screen where there is no transcript: by a new result line alone", async () => {
   let screen = SCREEN("medium");
   const typed: string[] = [];
   const control = claudeModelControl({
     offered: async () => LISTED, confirmMs: 1_000,
-    reported: async () => claudeScreenSetting(screen, LISTED)!,
-    type: async (text) => { typed.push(text); screen = SCREEN("medium", "high"); return null; },
+    reported: async () => fromScreen(screen),
+    type: async (text) => { typed.push(text); screen += "\n❯ /effort high\n  ⎿  Set effort level to high (saved)"; return null; },
   });
   expect((await control.read())?.current).toEqual({ model: "claude-opus-5-5", effort: "medium" });
   await control.change({ effort: "high" });
   expect([typed, (await control.read())?.current]).toEqual([["/effort high"], { model: "claude-opus-5-5", effort: "high" }]);
-  // a result line already standing is the pick's before-state: nothing is typed again
+  // a line identical to the one standing is told from it by the count, and the pick is typed again
   await control.change({ effort: "high" });
-  expect(typed).toEqual(["/effort high"]);
-  // a pick the screen never shows is not confirmed
-  const stale = claudeModelControl({ offered: async () => LISTED, confirmMs: 0, reported: async () => claudeScreenSetting(SCREEN("medium"), LISTED)!, type: async () => null });
-  expect(await stale.change({ effort: "low" }).catch((error: unknown) => error)).toEqual(new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal"));
+  expect(typed).toEqual(["/effort high", "/effort high"]);
+});
+
+it("confirms nothing by what the screen already showed, or by a screen that lost its results", async () => {
+  const unconfirmed = async (before: string, after: string, change: { effort: string } | { model: string } = { effort: "high" }) => {
+    let screen = before;
+    const typed: string[] = [];
+    const control = claudeModelControl({ offered: async () => LISTED, confirmMs: 0, reported: async () => fromScreen(screen), type: async (text) => { typed.push(text); screen = after; return null; } });
+    const failure = await control.change(change).catch((error: unknown) => error);
+    expect([typed.length, failure]).toEqual([1, new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal")]);
+  };
+  // a header still naming what `/model` has since changed, and the same line as before
+  await unconfirmed(SCREEN("high"), SCREEN("high"));
+  await unconfirmed(SCREEN("medium", "high"), SCREEN("medium", "high"));
+  // a result that names no level leaves the effort unknown, the header's no longer standing
+  const auto = `${SCREEN("high")}\n❯ /effort auto\n  ⎿  Effort level set to auto`;
+  expect(claudeScreenSetting(auto, LISTED)).toEqual({ model: "claude-opus-5-5", effort: null, results: 0 });
+  await unconfirmed(auto, auto);
+  // no header to count under before, none after, and results a `/clear` or a scroll took away
+  await unconfirmed("❯", SCREEN("medium", "high"));
+  await unconfirmed(SCREEN("medium"), "❯ /effort high\n  ⎿  Set effort level to high (saved)");
+  await unconfirmed(`${SCREEN("medium", "high")}\n❯ /effort low\n  ⎿  Set effort level to low (saved)`, SCREEN("medium", "high"));
+  // a model off the screen confirms nothing
+  await unconfirmed(SCREEN("medium"), SCREEN("medium"), { model: "claude-opus-5-5" });
 });
 
 // recorded: the 2.1.303 header with its effort, the 40-column layout of 2.1.304, the rows `/effort` leaves (2.1.311)
@@ -265,11 +294,11 @@ const OPUS_HIGH = WIDE.replace("with medium effort", "with high effort");
 const HAIKU = fixture("claude-question-words-2.1.311-120.txt").replaceAll("\r", "").split("\n").slice(0, 3).join("\n");
 
 it("reads only the header of the Claude that runs now and the /effort results under it", () => {
-  const opus = (effort: string | null) => ({ model: "claude-opus-5-5", effort });
-  const haiku = { model: "claude-haiku-5-5", effort: null };
+  const opus = (effort: string | null, results = 0) => ({ model: "claude-opus-5-5", effort, results });
+  const haiku = { model: "claude-haiku-5-5", effort: null, results: 0 };
   expect(claudeScreenSetting(WIDE, LISTED)).toEqual(opus("medium"));
-  expect(claudeScreenSetting(`${WIDE}\n${CLAUDE_EFFORT_SET}`, LISTED)).toEqual(opus("medium"));
-  expect(claudeScreenSetting(`${OPUS_HIGH}\n${CLAUDE_EFFORT_SET}`, LISTED)).toEqual(opus("medium"));
+  expect(claudeScreenSetting(`${WIDE}\n${CLAUDE_EFFORT_SET}`, LISTED)).toEqual(opus("medium", 1));
+  expect(claudeScreenSetting(`${OPUS_HIGH}\n${CLAUDE_EFFORT_SET}`, LISTED)).toEqual(opus("medium", 1));
   // quit Opus, started Haiku in the same terminal: nothing of the old one counts
   expect(claudeScreenSetting(`${OPUS_HIGH}\n${CLAUDE_EFFORT_SET}\n$ claude --model haiku\n${HAIKU}\n❯`, LISTED)).toEqual(haiku);
   // words in a message or a launch command name nothing

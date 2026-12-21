@@ -12,6 +12,7 @@
  * other settings, an id names one. Claude's `default` is left out: it runs a model the list names again, and its answer
  * ("Default (recommended)") names no model to confirm.
  */
+import { findLastIndex } from "../dialogs/shared.ts";
 import { claudeModelName, claudeModelRequest, initializeModels, type ClaudeModelInfo } from "../agents/claude/claude-models.ts";
 import type { PaneModelSelection } from "../../../packages/protocol/pane-model.ts";
 import type { ModelControl } from "../agents/common/model-control.ts";
@@ -42,26 +43,32 @@ const HEADER_MODEL = /^▝▜█+[▀▛]▘? +(.+?)(?: with (low|medium|high|xh
 const EFFORT_COMMAND = /^❯\s\/effort(?:\s+[a-z]+)?\s*$/u;
 const EFFORT_RESULT = /^ +⎿\s+Set effort level to (low|medium|high|xhigh|max)\b/u;
 
+/** What Claude's screen shows: `results` counts the `/effort` results read under its header. */
+export interface ClaudeScreen extends PaneModelSelection { results: number }
+
 /**
  * The model and effort Claude's screen shows before its first turn, while no transcript exists to read them from: the
  * header of the Claude that runs now (the last one drawn; the model by the name the list gives it) and the results of the
  * `/effort`s run below it. Text anywhere else counts for nothing: an older Claude's header, a message or a launch
- * command may say the same words. Null where that header is not there whole (a narrow pane, or one scrolled off). A line
- * that stood before a change is no confirmation of it: the caller compares this read to the one it made before typing
- * (typed-model.ts).
+ * command may say the same words. An `/effort` whose result is no level (auto, ultracode, a slider left open) leaves the
+ * effort unknown. Null where that header is not there whole (a narrow pane, or one scrolled off). A line
+ * that stood before a change is no confirmation of it: only a higher count of results tells a new one (typed-model.ts).
  */
-export function claudeScreenSetting(screen: string, listed: readonly ClaudeModelInfo[]): PaneModelSelection | null {
+export function claudeScreenSetting(screen: string, listed: readonly ClaudeModelInfo[]): ClaudeScreen | null {
   const lines = screen.split(/\r?\n/u);
-  const at = lines.findLastIndex((line) => HEADER_MARK.test(line));
+  const at = findLastIndex(lines, (line) => HEADER_MARK.test(line));
   if (at < 0 || !HEADER_TITLE.test(lines[at]!)) return null;
   const header = HEADER_MODEL.exec(lines[at + 1] ?? "");
   const named = header && [...claudeChoices(listed).values()].find(({ choice }) => choice.label === header[1]);
   if (!header || !named) return null;
   let effort: string | null = header[2] ?? null;
-  for (let row = at + 2; row < lines.length - 1; row += 1) {
-    if (EFFORT_COMMAND.test(lines[row]!)) effort = EFFORT_RESULT.exec(lines[row + 1]!)?.[1] ?? effort;
+  let results = 0;
+  for (let row = at + 2; row < lines.length; row += 1) {
+    if (!EFFORT_COMMAND.test(lines[row]!)) continue;
+    effort = EFFORT_RESULT.exec(lines[row + 1] ?? "")?.[1] ?? null;
+    if (effort !== null) results += 1;
   }
-  return { model: named.choice.id, effort };
+  return { model: named.choice.id, effort, results };
 }
 
 const kept = keptList(askClaude);

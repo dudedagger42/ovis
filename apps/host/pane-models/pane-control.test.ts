@@ -371,6 +371,19 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     expect(sent).toEqual([]);
   });
 
+  it("types an effort pick the fresh Claude's header already names, and confirms it by its new result", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    const sent: string[] = [];
+    let set = "";
+    claudeTerminal(() => UNUSED, text => { sent.push(text); set = "\n❯ /effort medium\n  ⎿  Set effort level to medium (saved)"; });
+    spy(claude, "claudeModelList", async () => [{ value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportedEffortLevels: ["medium", "high"] }]);
+    spy(herdr, "paneRead", (async () => ({ text: ` ▐▛███▛█   Claude Code v2.1.353\n▝▜██████▀  Opus 5.5 with medium effort · Claude Team${set}\n❯` })) as unknown as typeof herdr.paneRead);
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(await json(await route(paneId, { binding, effort: "medium" }))).toMatchObject({ status: 200, body: { applied: true } });
+    expect(sent).toEqual(["/effort medium"]);
+  });
+
   it("types no effort into a fresh Claude whose session is not identified, whatever its screen shows", async () => {
     const paneId = freshPane();
     panes({ [paneId]: showing("s1", "claude") });

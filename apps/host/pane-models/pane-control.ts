@@ -25,10 +25,10 @@ import { selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
 import { ovisWriter, type Writer, admitted, inputController } from "../terminal/input-ledger.ts";
 import { samePaneSession } from "../../../packages/protocol/live-session.ts";
 import type { ConversationTurn, HerdrPane } from "../../../packages/protocol/protocol.ts";
-import { offersChange, type PaneModelSelection } from "../../../packages/protocol/pane-model.ts";
+import { offersChange } from "../../../packages/protocol/pane-model.ts";
 import { agyModelControl, agyModelList } from "./agy-model.ts";
-import { claudeModelControl, claudeModelList, claudeScreenSetting } from "./claude-model.ts";
-import type { TypedModelSources } from "./typed-model.ts";
+import { claudeModelControl, claudeModelList, claudeScreenSetting, type ClaudeScreen } from "./claude-model.ts";
+import type { ReportedSelection, TypedModelSources } from "./typed-model.ts";
 import { CHOICE_LOST, ModelChangeFailed, type ModelControl } from "../agents/common/model-control.ts";
 import { omoModelControl } from "./omo-model.ts";
 import { piModelControl } from "./pi-model.ts";
@@ -76,7 +76,7 @@ type ConfirmModelSwitch = (paneId: string, label: string, card: string | null) =
  * What a typed control reads of its pane each time: what the agent reports, the process it reports for where the
  * terminal's own pid does not tell it apart, and the conversation it shows (null: none yet).
  */
-interface Look extends PaneModelSelection {
+interface Look extends ReportedSelection {
   process: string | null;
   conversation: string | null;
   /** whether that tells which session a line typed now would reach; until it does, nothing is typed */
@@ -178,7 +178,7 @@ function claudeRefusal(turns: readonly ConversationTurn[]): { id: string; text: 
  * The model and effort on Claude's live screen (claudeScreenSetting), or null where it shows none. A failed read rejects:
  * taken as "nothing known", it would let a line that already stood confirm the pick typed after it.
  */
-async function claudeScreenShows(paneId: string): Promise<PaneModelSelection | null> {
+async function claudeScreenShows(paneId: string): Promise<ClaudeScreen | null> {
   const listed = await claudeModelList();
   if (listed === null) return null;
   const { text } = await paneRead({ paneId, source: "detection", format: "text" });
@@ -193,13 +193,17 @@ const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | un
     const { metadata, history_id, turns } = await paneConversation(pane.pane_id, undefined, { prompts: 1 });
     const identified = !history_id.startsWith("unwritten:") || (pane.agent_session?.kind === "id" && history_id === `unwritten:${pane.agent_session.value}`);
     let { model, reasoning_effort: effort } = metadata;
+    let read: ReportedSelection["screen"];
     // before Claude's first answer its transcript (none yet, or commands alone) may not name both: its screen does
     if ((model === null || effort === null) && !turns.some((turn) => turn.role === "assistant")) {
       const screen = await claudeScreenShows(pane.pane_id);
       // the header's effort belongs to the header's model, not to another one `/model` has set since
-      if (screen && (model === null || model === screen.model)) ({ model, effort } = { model: screen.model, effort: effort ?? screen.effort });
+      if (screen && (model === null || model === screen.model)) {
+        read = { model: model === null, effort: effort === null, results: screen.results };
+        ({ model, effort } = { model: screen.model, effort: effort ?? screen.effort });
+      }
     }
-    return { model, effort, process: null, conversation: history_id, identified, refusal: claudeRefusal(turns) };
+    return { model, effort, ...(read && { screen: read }), process: null, conversation: history_id, identified, refusal: claudeRefusal(turns) };
   },
   control: ({ shows, ...sources }) => claudeModelControl({
     ...sources, offered: () => claudeModelList(),
