@@ -223,6 +223,20 @@ describe("a desktop link to a pane the cached roster lacks", () => {
     expect(misses).toBe(1);
   });
 
+  it("selects no pane, and says so, for a link that names only a pane this PC does not have", async () => {
+    answer("roster");
+    await mount();
+    await act(async () => { pick("local", null); });
+    await open("?pane=t99");
+    expect(shown).toEqual({ pane: null, note: "workspace-closed" });
+    expect(misses).toBe(1);
+    // a later roster does not put another pane in its place; a pick does
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(shown.pane).toBeNull();
+    await act(async () => { pick("local", "t2"); });
+    expect(shown.pane).toBe("t2");
+  });
+
   it("opens the link's workspace when its hyphenated id comes with no slug, with the pane's note", async () => {
     answer("roster");
     await mount();

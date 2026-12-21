@@ -150,6 +150,9 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
     lastStoredSelection.current = { machineId, paneId };
     storeSelection(machineId, paneId);
   }, []);
+  // A link that names a pane this PC does not have selects no pane, and says so: the page never puts the person in front of another
+  // pane they did not ask for (a send typed into it would go there). The pane list is still one tap away. Ends on any selection.
+  const missedLink = useRef(false);
   const selectTarget = useCallback((machineId: string, paneId: string | null, view?: PaneView, keepNote = false, focusInput = true) => {
     const samePane = machineId === selectedMachineRef.current && paneId === selectedPaneRef.current;
     if (!samePane) startPaneTiming(keepNote || !focusInput || paneId === null ? null : paneStorageId(machineId, paneId));
@@ -161,6 +164,8 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
     // on the same PC keeps the connected socket, which never reports again: resetting here
     // left the header on "reconnecting" after every pane switch.
     if (machineId !== selectedMachineRef.current) { setConnected(false); setConnectedBefore(false); }
+    // any pick, even of no pane, ends the missed link's hold on the selection
+    missedLink.current = false;
     setSelectedMachineId(machineId); setSelectedPaneId(paneId); setAutoSelected(!focusInput);
     if (focusInput) setDrawerOpen(false);
     setOutputStopped(false);
@@ -212,6 +217,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
   useEffect(() => {
     // An offline PC's cached roster cannot invalidate a selection.
     if (!snapshot || selectedMachine?.state !== "connected") return;
+    if (selectedPaneId !== null) missedLink.current = false;
     const seen = lastSeen.current?.machine === selectedMachineId && lastSeen.current.pane === selectedPaneId ? lastSeen.current : null;
     const fallback = (current: typeof snapshot) => ((seen && paneAfterClose(seen.roster, current, seen.pane, seen.previous, (scope, id) => lastViewedPane(scope, selectedMachineId, id)))
       ?? current.panes.find((pane) => pane.pane_id === current.focused_pane_id)?.pane_id ?? current.panes[0]?.pane_id ?? null);
@@ -268,6 +274,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
           const { current, confirmed } = read;
           if (land(confirmed)) return;
           if (current.panes.some((pane) => pane.pane_id === selectedPaneId)) return;
+          if (linked.pane && !linked.workspace) { missedLink.current = true; setSelectedPaneId(null); return; }
           setSelectedPaneId(fallback(current));
           if (selectedPaneId !== null) setAutoSelected(true);
         });
@@ -275,7 +282,7 @@ export function useSelectTarget({ selectedMachineId, setConnected, setConnectedB
       }
     }
     if (snapshot.panes.some((pane) => pane.pane_id === selectedPaneId)) return;
-    if (selectedPaneId === null) { setSelectedPaneId(fallback(snapshot)); return; }
+    if (selectedPaneId === null) { if (!missedLink.current) setSelectedPaneId(fallback(snapshot)); return; }
     const moving = (): boolean => movingPanes.current.has(paneStorageId(selectedMachineId, selectedPaneId));
     if (moving()) return;
     // The combined roster is cached: a newly created pane can be selected before it
