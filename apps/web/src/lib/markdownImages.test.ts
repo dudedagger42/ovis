@@ -44,7 +44,7 @@ describe("markdownImagePath", () => {
     expect(markdownImagePath("file:///B:/Claude/a%2520b.png", "")).toBe("B:/Claude/a%20b.png");
   });
   it("does not stat malformed, nonlocal or control-character references", () => {
-    for (const src of ["file://other/tmp/a.png", "file:///tmp/a%00.png", "./a%00b.png", "./bad%.png", "javascript:bad", "ftp://other/a.png", "blob:local", "//other/a.png", "%2F%2Fother/a.png", "./a%5Cb.png", "\\\\host\\share\\a.png", "C:\\\\host\\a.png", "C://host/a.png", "C:\\a%00.png", "file:///C:/a%00.png", "file://host/C:/a.png", "./a%5Cb.png"]) {
+    for (const src of ["file://other/tmp/a.png", "file:///tmp/a%00.png", "./a%00b.png", "./bad%.png", "javascript:bad", "ftp://other/a.png", "blob:local", "//other/a.png", "%2F%2Fother/a.png", "./a%5Cb.png", "\\\\host\\share\\a.png", "C:\\\\host\\a.png", "C://host/a.png", "C:\\a%00.png", "file:///C:/a%00.png", "file://host/C:/a.png", "\\\\?\\C:\\a.png", "\\\\.\\pipe\\x", "//?/C:/a.png", "C:x.png", "B:/%2F%2Fhost/a.png"]) {
       expect(markdownImagePath(src, "/tmp/.ovis-chat.md")).toBeNull();
     }
   });
