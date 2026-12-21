@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { loadChatView } from "../components/chatViewLoader.ts";
 import { prefetchPaneConversation } from "./api.ts";
-import { PaneLenses } from "./paneLens.ts";
+import { holdChatForAgentOnly, PaneLenses } from "./paneLens.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
 import { clearViewStorageCache, readStoredView, writeStoredView } from "./viewStorageCache.ts";
 import type { PaneView } from "./actions.ts";
@@ -133,6 +133,13 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     if (keyChanged && terminalPeek !== null) setTerminalPeek(null);
   }
   view = shown;
+  // A chat this pane would not open on its own with no agent is up only because it was kept, and a send from it may
+  // reach the shell the agent left: it goes to an agent alone (useTerminalSends.ts). A chat the user picked, or the
+  // pane's own default, sends as it always did
+  const agentOnlyPane = agentless && selectedPaneId !== null && view === "chat"
+    && storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, false, terminalAttach, false) === "terminal"
+    ? paneStorageId(selectedMachineId, selectedPaneId) : null;
+  useLayoutEffect(() => agentOnlyPane === null ? undefined : holdChatForAgentOnly(agentOnlyPane), [agentOnlyPane]);
   // the key of the last render that drew this pane as a chat with the pane in the roster
   if (selectedPane !== null && selectedPaneId !== null) chatPane.current = shown === "chat" ? lensKey : null;
   const pressDepsRef = useRef({ lenses, viewPicks, attachOn });

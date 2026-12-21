@@ -8,6 +8,7 @@ import { afterSend, afterSettled, greetingMemory, rememberGreeting } from "./gre
 import { hasModifiers, terminalChord, type StickyModifiers } from "./keys.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { pendingMessages } from "./pendingMessages.ts";
+import { chatForAgentOnly } from "./paneLens.ts";
 import { beforeCursor, cursorRow, echoed, forgetTyped, noteTyped, rememberOnceEchoed } from "./sentHistory.ts";
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import type { Translate } from "./i18n.ts";
@@ -98,6 +99,9 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
     // Take it back types nothing and sends nothing: none of a send's marks on the chat
     if (withheld === "take_back") return socket.submit(pane, composerMessage(text), composerPayload(text, term.modes.bracketedPasteMode), false, "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, selection, withheld);
     const epoch = session.epoch;
+    // every send of a message passes here (the composer, Send now, a queued row): from a chat only kept up while herdr
+    // reads no agent, the PC refuses it rather than typing it into the shell
+    if (chatForAgentOnly(paneStorageId(machineId, pane))) agentOnly = true;
     const sent = socket.submit(pane, composerMessage(text), composerPayload(text, term.modes.bracketedPasteMode), false, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey,
       delivery === "immediate" && !holdOnly ? () => {
         if (paneRef.current === pane && socketRef.current === socket && sessionRef.current?.epoch === epoch) onImmediateSubmit();

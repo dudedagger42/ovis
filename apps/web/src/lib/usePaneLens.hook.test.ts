@@ -5,6 +5,8 @@ import * as api from "./api.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
+import { chatForAgentOnly } from "./paneLens.ts";
+import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { AGENT_GONE_GRACE, usePaneLens, usePaneLensState } from "./usePaneLens.ts";
 import type { PaneView } from "./actions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
@@ -202,6 +204,22 @@ describe("usePaneLens keeps a chat the user is in", () => {
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
       expect(seen.view).toBe("terminal");
     } finally { AGENT_GONE_GRACE.ms = was; }
+  });
+
+  it("sends for an agent alone while a chat is only kept up over no agent, from the first moment", async () => {
+    for (const [paneId, defaultView, kept] of [["w1:p9", "terminal", true], ["w1:p10", "chat", false]] as const) {
+      const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView });
+      const key = paneStorageId("local", paneId);
+      link({ machine_id: "local", pane_id: paneId, view: "chat" });
+      await page.render(createElement(Probe, { paneId, agent: "codex", tick: 1 }));
+      link(null);
+      expect(chatForAgentOnly(key)).toBe(false);
+      await page.render(createElement(Probe, { paneId, agent: null, tick: 2 }));
+      expect(seen.view).toBe("chat");
+      expect(chatForAgentOnly(key)).toBe(kept);
+      await page.render(createElement(Probe, { paneId, agent: "codex", tick: 3 }));
+      expect(chatForAgentOnly(key)).toBe(false);
+    }
   });
 
   it("does not carry a chat over to a different herdr that reused the pane ID, even after a read that named none", async () => {

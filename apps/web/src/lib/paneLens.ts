@@ -7,6 +7,19 @@ export function defaultLens(hasAgent: boolean | null, defaultView: DefaultView, 
   return hasAgent !== false && coarse ? "chat" : "terminal";
 }
 
+const agentOnlyChats = new Set<string>();
+
+/**
+ * Marks a pane (`paneStorageId`) whose chat is up only because it was kept (usePaneLens.ts) while herdr reads no agent
+ * there: the agent may have left a shell, so a send from that chat goes to an agent alone. Returns the way to unmark it.
+ */
+export function holdChatForAgentOnly(key: string): () => void {
+  agentOnlyChats.add(key);
+  return () => { agentOnlyChats.delete(key); };
+}
+
+export const chatForAgentOnly = (key: string): boolean => agentOnlyChats.has(key);
+
 export function chatComposerMounted(state: {
   presented: boolean;
   paneId: string | null;
