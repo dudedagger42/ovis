@@ -189,6 +189,9 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       // a PC that cannot hold refuses a hold rather than queuing it to go on its own (HerdrSocket `holdOnly`)
       const draftKey = pane === null ? null : composerDraftKey(paneStorageId(machineId, pane));
       const command = draftKey === null ? undefined : composerDrafts.commandKey(draftKey, text);
+      // sent while the connection is down: the agent may exit before it goes, though this chat still shows it, so it
+      // goes to an agent alone
+      if (agent !== null && !socket?.connected) agentOnly = true;
       let expectedTarget = clearDraft === undefined && !sendAnyway ? claudeTarget ?? undefined : undefined;
       if (agent === "opencode" && delivery !== "immediate") {
         if (!openCodeTarget) return submitNote("session_target_unsupported", "", agent);

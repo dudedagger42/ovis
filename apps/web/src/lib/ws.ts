@@ -1174,17 +1174,29 @@ export class HerdrSocket {
     if (!this.connected && this.reconnecting && delivery === "immediate" && resendId === undefined && !typed) {
       // the herdr it was typed for: a replaced herdr that reuses the pane ID must never be handed it
       const queuedFor = this.conn.lifetime !== null ? this.conn.lifetime : this.conn.priorLifetime;
+      const tappedAt = Date.now();
       return new Promise<SubmitResult>((resolve) => {
         let timer = 0, over = false;
+        // the limit's end, or the socket's own close
+        const giveUp = (): void => {
+          over = true;
+          window.clearTimeout(timer);
+          this.conn.openWaiters.delete(run);
+          this.conn.waitingSends.delete(giveUp);
+          resolve(RECONNECT_FAILED);
+        };
         const run = (): void => {
           // the 10 s limit keeps running until the features word is in: a socket that opens and never says it ends the wait
           // the new connection's word on what it supports and which herdr it is comes first: a send before it would carry no
           // receipt to recover from, and could go to another herdr's pane
           void this.conn.featuresSeen.then(() => {
-            window.clearTimeout(timer);
             if (over) return;
-            if (!this.connected || !this.conn.featuresKnown) { resolve(RECONNECT_FAILED); return; }
-            if (queuedFor === null) { resolve({ ok: false, code: "reconnect_unconfirmed", message: "Could not confirm the PC's terminals after reconnecting. Nothing was sent." }); return; }
+            window.clearTimeout(timer);
+            this.conn.waitingSends.delete(giveUp);
+            // a phone can freeze the page's timers past the limit: the clock since the tap still counts
+            if (Date.now() - tappedAt > RECONNECT_SEND_WAIT_MS || !this.connected || !this.conn.featuresKnown) { resolve(RECONNECT_FAILED); return; }
+            // a herdr named on neither side, or on one, is not known to be the same one
+            if (typeof queuedFor !== "string" || typeof this.conn.lifetime !== "string") { resolve({ ok: false, code: "reconnect_unconfirmed", message: "Could not confirm the PC's terminals after reconnecting. Nothing was sent." }); return; }
             if (this.conn.lifetime !== queuedFor) {
               resolve({ ok: false, code: "pending_target_changed", message: "The PC's terminals were replaced while reconnecting. Nothing was sent." });
               return;
@@ -1193,7 +1205,8 @@ export class HerdrSocket {
             if (sent === null) resolve(RECONNECT_FAILED); else void sent.then(resolve);
           });
         };
-        timer = window.setTimeout(() => { over = true; this.conn.openWaiters.delete(run); resolve(RECONNECT_FAILED); }, RECONNECT_SEND_WAIT_MS);
+        timer = window.setTimeout(giveUp, RECONNECT_SEND_WAIT_MS);
+        this.conn.waitingSends.add(giveUp);
         this.conn.openWaiters.add(run);
       });
     }
@@ -1298,6 +1311,7 @@ export class HerdrSocket {
     this.conn.socket?.dispose();
     this.conn.socket = null;
     wsSubmit.settleSubmits(this.conn, wsSubmit.DISCONNECTED);
+    for (const giveUp of [...this.conn.waitingSends]) giveUp();
     this.tasks.close();
     this.conn.handlers.clear();
     this.conn.disconnectHandlers.clear();

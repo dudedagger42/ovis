@@ -55,7 +55,7 @@ export function installFakeSockets() {
   afterAll(() => restore());
 }
 
-export const snapshot = (features: string[]) => ({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [] }, features });
+export const snapshot = (features: string[], herdr_lifetime?: string) => ({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], ...(herdr_lifetime ? { herdr_lifetime } : {}) }, features });
 
 // An omitted snapshot leaves capabilities unknown. An empty list is a known legacy bridge.
 export function openSocket(client: HerdrSocket, features?: string[]): FakeSocket {

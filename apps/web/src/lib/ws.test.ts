@@ -2712,6 +2712,7 @@ it("holds a send tapped while the connection is coming back, and sends it once w
   jest.useFakeTimers();
   const { client, socket } = liveClient(["submit"]);
   try {
+    socket.receive(snapshot(["input-ready", "submit"], "L1"));
     socket.disconnect();
     expect(client.connected).toBe(false);
     expect(client.reconnecting).toBe(true);
@@ -2722,7 +2723,7 @@ it("holds a send tapped while the connection is coming back, and sends it once w
     const fresh = FakeSocket.last;
     expect(fresh).not.toBe(socket);
     fresh.open();
-    fresh.receive(snapshot(["input-ready", "submit"]));
+    fresh.receive(snapshot(["input-ready", "submit"], "L1"));
     await settle();
     const sent = fresh.sent.filter((frame) => frame.type === "submit");
     expect(sent.map((frame) => frame.text)).toEqual(["one", "two"]);
@@ -2731,7 +2732,7 @@ it("holds a send tapped while the connection is coming back, and sends it once w
     expect(await second).toMatchObject({ ok: true });
     // a later reconnect never replays them
     const again = reconnectSocket(client, fresh);
-    again.receive(snapshot(["input-ready", "submit"]));
+    again.receive(snapshot(["input-ready", "submit"], "L1"));
     await settle();
     expect(again.sent.filter((frame) => frame.type === "submit")).toEqual([]);
   } finally {
@@ -3856,4 +3857,46 @@ it("tracks smoothed RTT (srttMs) from ping/pong probes", () => {
     page.restore();
     performance.now = origNow;
   }
+});
+
+/** a send tapped with the connection down, to a new connection naming `after`; the old one named `before` */
+async function sendAcrossReconnect(before: string | undefined, after: string | undefined, meanwhile: () => void = () => {}) {
+  const { client, socket } = liveClient(["submit"]);
+  try {
+    socket.receive(snapshot(["input-ready", "submit"], before));
+    socket.disconnect();
+    const waiting = client.submit("w1:p1", "hello", "hello");
+    meanwhile();
+    jest.advanceTimersByTime(500);
+    const fresh = FakeSocket.last;
+    fresh.open();
+    fresh.receive(snapshot(["input-ready", "submit"], after));
+    await settle(); await settle();
+    const sent = fresh.sent.filter((frame) => frame.type === "submit");
+    for (const frame of sent) fresh.receive({ type: "submit-result", id: frame.id, pane_id: "w1:p1", ok: true });
+    return { answer: await waiting, sent: sent.length };
+  } finally {
+    client.close();
+  }
+}
+
+it("sends nothing past the limit by the clock, though a phone held its timers back", async () => {
+  using _timers = fakeTimers();
+  expect(await sendAcrossReconnect("L1", "L1", () => jest.setSystemTime(Date.now() + 60_000))).toMatchObject({ answer: { ok: false, code: "not_transmitted" }, sent: 0 });
+});
+
+it.each([[undefined, undefined], ["L1", undefined], [undefined, "L1"]])("takes a herdr named %s before and %s after as unconfirmed", async (before, after) => {
+  using _timers = fakeTimers();
+  expect(await sendAcrossReconnect(before, after)).toMatchObject({ answer: { ok: false, code: "reconnect_unconfirmed" }, sent: 0 });
+});
+
+it("ends a send still waiting for the connection when the socket closes", async () => {
+  using _timers = fakeTimers();
+  const { client, socket } = liveClient(["submit"]);
+  socket.disconnect();
+  let answer: unknown;
+  void client.submit("w1:p1", "hello", "hello")!.then((result) => { answer = result; });
+  client.close();
+  await settle();
+  expect(answer).toMatchObject({ ok: false, code: "not_transmitted" });
 });

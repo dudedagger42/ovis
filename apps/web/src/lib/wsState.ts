@@ -155,6 +155,8 @@ export class SocketState {
   hiddenAt = 0;
   /** sends tapped while the connection is down, each run once when it opens, in the order they were tapped */
   readonly openWaiters = new Set<() => void>();
+  /** ends each send still waiting for the connection, as not transmitted */
+  readonly waitingSends = new Set<() => void>();
   left = false;
   shownAt = 0;
   features = new Set<ServerFeature>();

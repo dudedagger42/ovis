@@ -847,3 +847,15 @@ it("sends through a reconnecting socket, and says so rather than doing nothing w
   const queued = sends(pane, { ok: true }, shown, { t, agent: "claude", agentStatus: "working", settings: { autoSendQueued: true }, socketRef: { current: { connected: false, reconnecting: true } as HerdrSocket }, submitComposerMessage: () => null });
   expect(await queued.composerSend("later")).toContain("disconnected");
 });
+
+it("sends from an agent's chat for an agent alone while the connection is down, and as before once it is up or from a shell", async () => {
+  const agentOnly: unknown[] = [];
+  const submitComposerMessage = ((...args: unknown[]) => { agentOnly.push(args[6]); return Promise.resolve({ ok: true } as const); }) as ComposerSendsDeps["submitComposerMessage"];
+  const send = (agent: string | null, connected: boolean) => sends("down-pane", { ok: true }, [], {
+    agent, agentStatus: "idle", submitComposerMessage, socketRef: { current: { connected, reconnecting: !connected } as HerdrSocket },
+  }).composerSend("hello");
+  await send("pi", false);
+  await send("pi", true);
+  await send(null, false);
+  expect(agentOnly).toEqual([true, false, false]);
+});
