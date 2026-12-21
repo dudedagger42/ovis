@@ -548,8 +548,8 @@ export type { DevicePairedEvent, DevicePairedSeenEvent, DeviceRemovedEvent, Mach
  *         new pane's shell, and so in an agent it starts: names are shell identifiers, values text
  *         without control characters, at most 64 names and 32 KiB in all (else 400 invalid_env).
  *         `agent.account` (Claude only) is the key of a sign-in GET /api/workspace/agent-accounts lists: the server sets that
- *         account's CLAUDE_CONFIG_DIR in the new pane's env (over one `env` names; the default ~/.claude home sets nothing,
- *         as CLAUDE_CONFIG_DIR=~/.claude would read another file). A key no sign-in has now, or any other agent kind:
+ *         account's CLAUDE_CONFIG_DIR in the new pane's env (over one `env` names; for the default ~/.claude home it sets
+ *         it empty, which overrides an inherited one, as CLAUDE_CONFIG_DIR=~/.claude would read another file). A key no sign-in has now, or any other agent kind:
  *         400 unknown_account. A worktree create takes none (herdr's worktree.create has no env): 400 account_unsupported.
  *  POST   /api/tab/rename { tab_id, label } -> { ok: true } (tab.rename; an empty label is refused:
  *         herdr would keep it as the name; over MAX_LABEL_CHARS: 400 label_too_long)
