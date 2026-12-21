@@ -369,6 +369,19 @@ async function freeAgentPicker(paneId: string, agent: string): Promise<string> {
  * Claude's own PID record, which says what it waits on: nothing is typed into it either, by the first read or the last.
  */
 export async function claudeBoxReads(paneId: string): Promise<[string, string | null]> {
+  let reads = await claudeBoxReadsOnce(paneId);
+  // A box drawn with text but no verified colours (a colour frame not in yet, right after a restart or a pane switch) is
+  // read again before it is called a draft: Claude's grey placeholder or suggestion reads the same as typed words without them.
+  for (let again = 0; again < CLAUDE_BOX_REREADS && reads[1] === null && claudeInputDraft(reads[0], null); again++) {
+    await Bun.sleep(CLAUDE_BOX_REREAD_MS);
+    reads = await claudeBoxReadsOnce(paneId);
+  }
+  return reads;
+}
+const CLAUDE_BOX_REREADS = 2;
+const CLAUDE_BOX_REREAD_MS = 150;
+
+async function claudeBoxReadsOnce(paneId: string): Promise<[string, string | null]> {
   const before = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   if (claudeRewindOpen(before)) throw new HerdrError("rewind_dialog_open", CLAUDE_REWIND_OPEN_MESSAGE);
   await refuseClaudeDialog(paneId, before);
