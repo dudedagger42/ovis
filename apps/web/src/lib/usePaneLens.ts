@@ -44,6 +44,16 @@ export function storedView(lenses: PaneLenses, picks: ReadonlyMap<string, PaneVi
   return keep ? lenses.of(key, hasAgent, coarse) : lenses.peek(key, hasAgent, coarse);
 }
 
+/** Whether two lens keys are the same pane under the same herdr (a lifetime named or not named is the same one), the pane drawn both times */
+function sameLensPane(previous: string, next: string): boolean {
+  try {
+    const before = JSON.parse(previous) as unknown[], after = JSON.parse(next) as unknown[];
+    if (!Array.isArray(before) || !Array.isArray(after) || before[0] === null) return false;
+    const lifetimes = before[2] === null || after[2] === null || before[2] === after[2];
+    return before[0] === after[0] && before[1] === after[1] && lifetimes && before[6] === after[6];
+  } catch { return false; }
+}
+
 export function usePaneLensState() {
   const [lens, setLens] = useState<{ key: string; view: PaneView }>({ key: "", view: "terminal" });
   const [viewPicks, setViewPicks] = useState<ReadonlyMap<string, PaneView>>(() => new Map());
@@ -89,13 +99,28 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     if (drawnUnder.current.machineId !== selectedMachineId || typeof lifetime === "string") drawnUnder.current = { machineId: selectedMachineId, lifetime };
   }, [replaced, selectedMachineId, lifetime, setNotificationViewTarget]);
   const notificationView = replaced ? null : notificationViewForPane(notificationViewTarget, selectedMachineId, selectedPaneId);
+  const chatPane = useRef<string | null>(null);
+  const keyChanged = lens.key !== lensKey;
   let view = lens.view;
-  if (lens.key !== lensKey) {
-    if (selectedPaneId !== null) view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach);
-    setLens({ key: lensKey, view });
-    if (terminalPeek !== null) setTerminalPeek(null);
+  if (keyChanged) {
+    if (selectedPaneId !== null) {
+      view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach);
+      // A chat stays a chat while the same pane's agent or roster entry blips (herdr's detection while Codex starts a turn, a
+      // refreshed snapshot, a herdr that named no lifetime for one read): only another pane, another herdr or the user's pick moves it
+      if (view === "terminal" && lens.view === "chat" && chatPane.current !== null && sameLensPane(chatPane.current, lensKey)) view = "chat";
+    }
   }
-  if (notificationView !== null && !(notificationView === "chat" && selectedPane !== null && selectedAgent === null)) view = notificationView;
+  let shown = view;
+  if (notificationView !== null && !(notificationView === "chat" && selectedPane !== null && selectedAgent === null)) shown = notificationView;
+  // A lens a link or an alert named is the pane's lens for this page from then on: the target ends on a roster refresh, a
+  // follow of herdr's focus or a click on the same pane, and that must not turn the chat the user is typing in into the terminal
+  if (keyChanged || (shown !== lens.view && selectedPaneId !== null)) {
+    setLens({ key: lensKey, view: shown });
+    if (keyChanged && terminalPeek !== null) setTerminalPeek(null);
+  }
+  view = shown;
+  // the key of the last render that drew this pane as a chat with the pane in the roster
+  if (selectedPane !== null && selectedPaneId !== null) chatPane.current = shown === "chat" ? lensKey : null;
   const pressDepsRef = useRef({ lenses, viewPicks, attachOn });
   pressDepsRef.current = { lenses, viewPicks, attachOn };
   const pressPane = useCallback((machineId: string, paneId: string): void => {

@@ -134,3 +134,57 @@ describe("usePaneLens pressPane stability", () => {
     }
   });
 });
+
+describe("usePaneLens keeps a chat the user is in", () => {
+  let page: Page;
+  beforeEach(() => { page = openPage(); });
+  afterEach(async () => { await page.close(); });
+
+  const pane = (id: string, agent: string | null): HerdrPane => ({ pane_id: id, terminal_id: "t1", workspace_id: "w1", tab_id: "w1:t1", focused: true, revision: 1, ...(agent ? { agent } : {}) } as HerdrPane);
+
+  function harness(settings: Settings) {
+    const seen: { view: PaneView } = { view: "terminal" };
+    let target: NotificationTarget | null = null;
+    function Probe({ paneId, agent, present = true, tick }: { paneId: string; agent: string | null; present?: boolean; tick: number }) {
+      void tick;
+      const { lens, setLens, viewPicks } = usePaneLensState();
+      const { view } = usePaneLens({
+        settings, selectedPaneId: paneId, selectedMachineId: "local", selectedPane: present ? pane(paneId, agent) : null, selectedAgent: present ? (agent as HerdrPane["agent"]) : null,
+        terminalAttach: true, attachOn: () => true, notificationViewTarget: target, setNotificationViewTarget: (next) => { target = typeof next === "function" ? next(target) : next; },
+        lens, setLens, viewPicks, terminalPeek: null, setTerminalPeek: noop,
+      });
+      seen.view = view;
+      return null;
+    }
+    return { seen, Probe, link: (next: NotificationTarget | null) => { target = next; } };
+  }
+
+  it("keeps the chat a link named when its target ends, and when the pane's agent blips", async () => {
+    // a desktop's default is the terminal: only the link made this chat
+    const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
+    link({ machine_id: "local", pane_id: "w1:p1", view: "chat" });
+    await page.render(createElement(Probe, { paneId: "w1:p1", agent: "codex", tick: 1 }));
+    expect(seen.view).toBe("chat");
+    // the target ends (a roster refresh, herdr's focus followed, the same pane clicked): still the chat
+    link(null);
+    await page.render(createElement(Probe, { paneId: "w1:p1", agent: "codex", tick: 2 }));
+    expect(seen.view).toBe("chat");
+    // herdr reads no agent in the pane for a moment while Codex starts a turn, or the pane is missing from one snapshot
+    await page.render(createElement(Probe, { paneId: "w1:p1", agent: null, tick: 3 }));
+    expect(seen.view).toBe("chat");
+    await page.render(createElement(Probe, { paneId: "w1:p1", agent: null, present: false, tick: 4 }));
+    expect(seen.view).toBe("chat");
+    await page.render(createElement(Probe, { paneId: "w1:p1", agent: "codex", tick: 5 }));
+    expect(seen.view).toBe("chat");
+    // another pane takes its own default
+    await page.render(createElement(Probe, { paneId: "w1:p2", agent: "codex", tick: 6 }));
+    expect(seen.view).toBe("terminal");
+  });
+
+  it("still opens a pane that was never a chat on the terminal when its agent blips", async () => {
+    const { seen, Probe } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
+    await page.render(createElement(Probe, { paneId: "w1:p3", agent: "codex", tick: 1 }));
+    await page.render(createElement(Probe, { paneId: "w1:p3", agent: null, tick: 2 }));
+    expect(seen.view).toBe("terminal");
+  });
+});
