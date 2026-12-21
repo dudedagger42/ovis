@@ -187,3 +187,27 @@ it("keeps the draft and says why when a hold is refused", async () => {
   const alerts = [...page.container.querySelectorAll('div[role="alert"].composer-note')];
   expect(alerts.map((alert) => alert.textContent)).toEqual([refusal]);
 });
+
+it("sends while the connection is coming back, and keeps the draft in the box until the send is answered", async () => {
+  const calls: unknown[][] = [];
+  let answer!: (result: boolean | string) => void;
+  const props: ComposerProps = { paneId: pane, agent: "claude", agentStatus: "idle", connected: false, reconnecting: true, autoFocus: false,
+    onSend: (...args) => { calls.push(args); return new Promise<boolean | string>((resolve) => { answer = resolve; }); }, onAbort() {}, onUploadImage: async () => "" };
+  await act(async () => { composerDrafts.set(draftKey, "hello", "replace"); });
+  await page.render(<Composer {...props} />);
+  const send = page.one<HTMLButtonElement>('[aria-label="Send message"]');
+  expect(send.disabled).toBe(false);
+  await act(async () => { send.click(); });
+  expect(calls).toHaveLength(1);
+  expect(composerDrafts.read(draftKey).text).toBe("hello");
+  await act(async () => { answer("Not sent: the connection did not come back in time"); });
+  expect(composerDrafts.read(draftKey).text).toBe("hello");
+  expect(page.one<HTMLTextAreaElement>('textarea[aria-label="Message"]').value).toBe("hello");
+});
+
+it("keeps Send off when the connection is down and not coming back", async () => {
+  const props: ComposerProps = { paneId: pane, agent: "claude", agentStatus: "idle", connected: false, autoFocus: false, onSend: () => true, onAbort() {}, onUploadImage: async () => "" };
+  await act(async () => { composerDrafts.set(draftKey, "hello", "replace"); });
+  await page.render(<Composer {...props} />);
+  expect(page.one<HTMLButtonElement>('[aria-label="Send message"]').disabled).toBe(true);
+});

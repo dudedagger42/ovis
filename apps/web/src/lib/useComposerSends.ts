@@ -132,7 +132,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         }
         return sendAnswer(pane, answering, choice);
       }
-      if (!socketRef.current?.connected || heldRef.current || secretRef.current !== null) return false;
+      if (!(socketRef.current?.connected || socketRef.current?.reconnecting) || heldRef.current || secretRef.current !== null) return false;
       // the PC checks Claude's box holds exactly this paste, and that it is the same Claude, before it presses anything
       if (withheld !== undefined) {
         const sentAt = Date.now(), sentAfter = pane === null ? null : waitingBaseline(waitingKey(machineId, pane));

@@ -2673,6 +2673,92 @@ it("leaves a silent submit to the page being shown again when it was hidden mean
   });
 });
 
+it("replaces a socket at once when the page comes back after a long hide, without waiting for a probe", async () => {
+  jest.useFakeTimers();
+  const page = fakePage();
+  const { client, socket } = liveClient(["submit", "ping"]);
+  try {
+    page.hide();
+    jest.advanceTimersByTime(60_000);
+    page.show();
+    // no ping is waited out: the dead-looking socket is replaced now
+    expect(pings(socket)).toEqual([]);
+    expect(FakeSocket.last).not.toBe(socket);
+  } finally {
+    client.close();
+    page.restore();
+    jest.useRealTimers();
+  }
+});
+
+it("still probes, and keeps the socket, when the page comes back from a short hide", async () => {
+  jest.useFakeTimers();
+  const page = fakePage();
+  const { client, socket } = liveClient(["submit", "ping"]);
+  try {
+    page.hide();
+    jest.advanceTimersByTime(5_000);
+    page.show();
+    expect(pings(socket)).toHaveLength(1);
+    expect(FakeSocket.last).toBe(socket);
+  } finally {
+    client.close();
+    page.restore();
+    jest.useRealTimers();
+  }
+});
+
+it("holds a send tapped while the connection is coming back, and sends it once when it opens", async () => {
+  jest.useFakeTimers();
+  const { client, socket } = liveClient(["submit"]);
+  try {
+    socket.disconnect();
+    expect(client.connected).toBe(false);
+    expect(client.reconnecting).toBe(true);
+    const first = client.submit("w1:p1", "one", "one");
+    const second = client.submit("w1:p1", "two", "two");
+    expect(first).not.toBeNull();
+    jest.advanceTimersByTime(500);
+    const fresh = FakeSocket.last;
+    expect(fresh).not.toBe(socket);
+    fresh.open();
+    fresh.receive(snapshot(["input-ready", "submit"]));
+    await settle();
+    const sent = fresh.sent.filter((frame) => frame.type === "submit");
+    expect(sent.map((frame) => frame.text)).toEqual(["one", "two"]);
+    for (const frame of sent) fresh.receive({ type: "submit-result", id: frame.id, pane_id: "w1:p1", ok: true });
+    expect(await first).toMatchObject({ ok: true });
+    expect(await second).toMatchObject({ ok: true });
+    // a later reconnect never replays them
+    const again = reconnectSocket(client, fresh);
+    again.receive(snapshot(["input-ready", "submit"]));
+    await settle();
+    expect(again.sent.filter((frame) => frame.type === "submit")).toEqual([]);
+  } finally {
+    client.close();
+    jest.useRealTimers();
+  }
+});
+
+it("gives up a send that waited for the connection past its limit, as not transmitted, and sends nothing later", async () => {
+  jest.useFakeTimers();
+  const { client, socket } = liveClient(["submit"]);
+  try {
+    socket.disconnect();
+    const waiting = client.submit("w1:p1", "late", "late");
+    jest.advanceTimersByTime(10_001);
+    expect(await waiting).toMatchObject({ ok: false, code: "not_transmitted" });
+    const fresh = FakeSocket.last;
+    fresh.open();
+    fresh.receive(snapshot(["input-ready", "submit"]));
+    await settle();
+    expect(fresh.sent.filter((frame) => frame.type === "submit")).toEqual([]);
+  } finally {
+    client.close();
+    jest.useRealTimers();
+  }
+});
+
 it("does not probe after a submit when the socket has answered meanwhile", () => {
   return withTimedClient(() => liveClient(["submit", "ping"]), async ({ client, socket }) => {
     void client.submit("w1:p1", "hello", "hello");
@@ -2722,7 +2808,8 @@ it("pauses a probe when the page is hidden and pings again when it is shown", ()
     page.hide();
     expect(client.state).toBe("probing");
     expect(client.canInput("w1:p1")).toBe(false);
-    jest.advanceTimersByTime(60_000);
+    // a short hide: a long one replaces the socket outright (see "replaces a socket at once")
+    jest.advanceTimersByTime(10_000);
     expect(FakeSocket.last).toBe(socket);
     page.show();
     expect(pings(socket)).toEqual([{ type: "ping", id: 1 }, { type: "ping", id: 2 }]);

@@ -87,6 +87,8 @@ import { modalOpen } from "../lib/focus.ts";
 
 export interface ComposerProps {
   connected: boolean;
+  /** the connection is down and coming back: Send still works, its message waits for the connection (HerdrSocket.submit) */
+  reconnecting?: boolean;
   connectedBefore?: boolean;
   paneId: string;
   /** false: appearing must not take the keyboard (App switched to this pane on its own) */
@@ -151,6 +153,7 @@ function readSlashUsage(): Record<string, number> {
 
 export function Composer({
   connected,
+  reconnecting = false,
   connectedBefore = false,
   paneId,
   autoFocus = true,
@@ -670,7 +673,7 @@ export function Composer({
    * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter. */
   const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
     if (composingRef.current) return false;
-    if (viewOnly || !connected || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
+    if (viewOnly || !(connected || reconnecting) || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
     if (origin !== undefined && origin !== thread) {
       setNote(t("This draft belongs to another Codex conversation. Switch back or edit it to send it here."));
       return false;
@@ -774,7 +777,7 @@ export function Composer({
     const ended = (): void => { composerDrafts.end(draftKey, sendId); replyComments.release(sentComments); };
     const pressedOn = drops.current;
     const claim = (): boolean => {
-      if (!mounted.current || !connectedRef.current || drops.current !== pressedOn || draftKeyRef.current !== draftKey) return false;
+      if (!mounted.current || !(connectedRef.current || reconnectingRef.current) || drops.current !== pressedOn || draftKeyRef.current !== draftKey) return false;
       const waiting = new Set(replyComments.read(commentsKey).map((item) => item.id));
       if (!sentComments.every((item) => waiting.has(item.id)) || !composerDrafts.claim(draftKey, draft)) return false;
       sendId = composerDrafts.sendOf(draftKey);
@@ -803,7 +806,7 @@ export function Composer({
     return underSendLock(draftKey, () => {
       try { return claim(); } finally { release(); }
     });
-  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
+  }, [agent, askSideQuestion, attachments, boxed, closeSideQuestion, carried, commands, commentsKey, connected, reconnecting, dictation.forget, draftKey, drafted, forgetErased, kind, machineId, modelState, movePlaces, onClaim, onOpenHistory, onSend, openModelSwitch, origin, paneId, releasePreview, replaceText, replacements, roomless, sending, syncPlaces, t, text, thread, uploading, viewOnly]);
   /** a side question's answer put in the box, quoted, after what is there: the person sends it, or not */
   const addToMessage = useCallback((quoted: string) => {
     const current = textRef.current.trimEnd();
@@ -819,7 +822,9 @@ export function Composer({
   sendRef.current = send;
   const connectedRef = useRef(connected);
   connectedRef.current = connected;
-  const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
+  const reconnectingRef = useRef(reconnecting);
+  reconnectingRef.current = reconnecting;
+  const { commitWait, sendTapped, sendCommitted } = useCommitWait({ connected: connected || reconnecting, drops, send, sendRef, connectedRef, textRef, textareaRef, composingRef, setNote });
 
   /** `sent`: what to do here once the PC confirms the delivery */
   const sendBeside = useCallback((deliver: () => ReturnType<typeof onSend>, draft?: string, sent?: () => void) => {
@@ -1021,7 +1026,7 @@ export function Composer({
 
       {/* why the message in the box did not go: on the box's top edge, read with it, its one way on beside it */}
       <ComposerNoteLine note={note} attachments={attachments} connected={connected} sending={sending}
-        cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
+        cannotSend={!(connected || reconnecting) || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
         onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
         onSendWithheld={sendWithheld} onTakeBack={takeBack} />
@@ -1139,7 +1144,7 @@ export function Composer({
           hint={hint} hintText={hintText} agent={agent} agentLabel={agentLabel} paneModel={paneModel}
           metadata={metadata} mobile={mobile} usage={usageMeter} backgroundTasks={backgroundTasks} />
         <ComposerSendStop sendShown={sendShown} sending={sending} stopDisabled={viewOnly || !connected}
-          sendDisabled={viewOnly || !connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
+          sendDisabled={viewOnly || !(connected || reconnecting) || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
           onStop={() => { tally(() => usageCounters.paneUse("composer_stop", machineId)); onAbort(); }} onSend={sendTapped} />
       </div>
       {/* above the whole composer: inside the surface it would cover the text being dictated */}

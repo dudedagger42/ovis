@@ -149,6 +149,10 @@ export class SocketState {
   stopped = false;
   stoppedHidden = false;
   pageHidden = false;
+  /** when the page was hidden, 0 while it is shown: a long hide leaves a socket the phone has most likely cut */
+  hiddenAt = 0;
+  /** sends tapped while the connection is down, each run once when it opens, in the order they were tapped */
+  readonly openWaiters = new Set<() => void>();
   left = false;
   shownAt = 0;
   features = new Set<ServerFeature>();
