@@ -46,7 +46,6 @@ it("sends a held copy's Send now for an agent alone from a kept chat", async () 
   const pane = "kept-held", owner = paneStorageId("local", pane);
   const values = new Map<string, string>();
   const storage = spyOn(paneLifetimes, "paneStorage", "get").mockReturnValue({
-    get length() { return values.size; }, key: (index: number) => [...values.keys()][index] ?? null, clear: () => values.clear(),
     getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); },
   });
   const message = { id: "held-copy", request_id: 1, text: "ls", state: "held" as const, created_at: "2026-10-28T00:00:00Z" };
