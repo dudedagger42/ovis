@@ -19,6 +19,7 @@ let screen: string;
 let colored: string | undefined;
 let agent: string;
 let readsFail = false;
+let paneStatus = "idle";
 let onCall: ((call: { method: string; params: Record<string, unknown> }) => void) | undefined;
 
 const recorded = (name: string): string => stripVTControlCharacters(readFileSync(new URL(`../../web/src/lib/fixtures-input-rows/codex/${name}.ansi`, import.meta.url), "utf8"));
@@ -28,6 +29,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ovis-codex-screen-send-"));
   calls = [];
   colored = undefined;
+  paneStatus = "idle";
   agent = "codex";
   readsFail = false;
   onCall = undefined;
@@ -46,7 +48,7 @@ beforeEach(() => {
         onCall?.({ method: request.method, params: request.params ?? {} });
         const id = String(request.params?.["pane_id"] ?? request.params?.["target"] ?? "");
         const result = request.method === "pane.get"
-          ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: id, cwd: root, focused: false, revision: 0, agent, agent_status: "idle" } }
+          ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: id, cwd: root, focused: false, revision: 0, agent, agent_status: paneStatus } }
           : request.method === "pane.process_info" ? { process_info: { foreground_processes: [{ pid: 2147483646, argv: [`/usr/bin/${agent}`], cwd: root }] } }
           : request.method === "pane.read" ? { read: { text: request.params?.["format"] === "ansi" ? colored ?? screen : screen } }
           : request.method === "pane.scroll_info" ? { scroll: { offset: 0, max: 0 } }
@@ -164,22 +166,40 @@ it("presses Enter again when Codex swallowed the first one after a long paste, t
   expect(enters()[0]!.params["keys"]).toEqual(["Enter"]);
 });
 
-it("answers as soon as Codex's box is empty at the first look, and waits out the rest of the window only while it holds the send", async () => {
+/** a send with a 500 ms window, its waits recorded; `onWait(n)` runs as the n-th wait ends, where the screen may change */
+const timedSend = (waits: number[], onWait: (count: number) => void = () => {}) => createSubmitText({
+  options: { submitDelayMs: 0, codexEnterPollMs: 500, codexEnterConfirm: true, submitWait: async (ms) => { waits.push(ms); onWait(waits.length); } }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+  SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+})("w:p1", longMessage, longMessage, Date.now()).catch((error: unknown) => error);
+
+it("answers as soon as the box is seen holding the send and then empty, without waiting out the window", async () => {
   const waits: number[] = [];
-  const timed = () => createSubmitText({
-    options: { submitDelayMs: 0, codexEnterPollMs: 500, codexEnterConfirm: true, submitWait: async (ms) => { waits.push(ms); } }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
-    SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
-  })("w:p1", longMessage, longMessage, Date.now()).catch((error: unknown) => error);
-  // the Enter was taken: one look after 100 ms, no 500 ms sleep
   boxRead("composer-ultra-empty-100");
-  expect(await timed()).toBeUndefined();
+  onCall = (call) => { if (call.method === "agent.prompt") boxRead("composer-ultra-draft-100", "[Pasted Content 4200 chars]"); };
+  // the first look sees the paste, Codex takes the Enter before the second
+  expect(await timedSend(waits, (count) => { if (count === 2) boxRead("composer-ultra-empty-100"); })).toBeUndefined();
+  expect(waits).toEqual([100, 100]);
+  expect(enters()).toHaveLength(0);
+});
+
+it("answers as soon as a turn has started with an empty box", async () => {
+  const waits: number[] = [];
+  boxRead("composer-ultra-empty-100");
+  paneStatus = "working";
+  expect(await timedSend(waits)).toBeUndefined();
   expect(waits).toEqual([100]);
-  // swallowed once: the early look sees the send, the window's remainder passes, then one Enter
-  waits.length = 0;
-  pasting("[Pasted Content 4200 chars]", () => true);
-  expect(await timed()).toBeUndefined();
-  expect(waits).toEqual([100, 400, 100]);
+  expect(enters()).toHaveLength(0);
+});
+
+it("does not take an empty box at 100 ms for a sent message when the paste shows only later: Enter is pressed again", async () => {
+  const waits: number[] = [];
+  boxRead("composer-ultra-empty-100");
+  let pressed = 0;
+  onCall = (call) => { if (call.method === "pane.send_keys" && ++pressed === 1) boxRead("composer-ultra-empty-100"); };
+  // empty at 100 ms, the paste on screen by the end of the 500 ms window
+  expect(await timedSend(waits, (count) => { if (count === 5) boxRead("composer-ultra-draft-100", "[Pasted Content 4200 chars]"); })).toBeUndefined();
   expect(enters()).toHaveLength(1);
+  expect(waits.slice(0, 5)).toEqual([100, 100, 100, 100, 100]);
 });
 
 it("answers pasted_not_sent after three more Enters when the box still holds the send, so the draft stays", async () => {

@@ -731,17 +731,23 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       if (fromTerminal || !(options.codexEnterConfirm ?? process.platform === "win32")) return;
       const poll = options.codexEnterPollMs ?? CODEX_ENTER_POLL_MS;
       const wait = (ms: number) => options.submitWait ? options.submitWait(ms) : Bun.sleep(ms);
+      let seenMine = false;
       for (let round = 0; ; round++) {
-        let holds: boolean;
+        let holds = false;
         try {
-          // A Codex that took the Enter has emptied its box within a frame or two: look once early, and answer the send then.
-          // Only a box still holding the message waits out the rest of the window, where the Enter may be pressed again.
-          const early = Math.min(poll, CODEX_ENTER_EARLY_MS);
-          await wait(early);
-          holds = await codexBoxHolds(paneId, message) === "mine";
-          if (holds && poll > early) {
-            await wait(poll - early);
-            holds = await codexBoxHolds(paneId, message) === "mine";
+          // Look every CODEX_ENTER_EARLY_MS through the window. A box seen holding the message and then empty is an Enter taken,
+          // and so is a turn that started: answer then. An empty box never seen holding it proves nothing yet (the paste may not
+          // be on screen), so that waits for the end of the window and is decided as before, where the Enter may be pressed again.
+          for (let waited = 0; ; ) {
+            const step = Math.min(poll - waited, CODEX_ENTER_EARLY_MS);
+            await wait(step);
+            waited += step;
+            const box = await codexBoxHolds(paneId, message);
+            holds = box === "mine";
+            if (holds) seenMine = true;
+            else if (seenMine) return;
+            else if (box === "empty" && (await paneGet(paneId)).agent_status === "working") return;
+            if (waited >= poll) break;
           }
         } catch { return; }
         if (!holds) return;
