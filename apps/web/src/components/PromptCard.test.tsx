@@ -218,3 +218,29 @@ describe("a question's typed answer survives a page reload (G-008)", () => {
     }
   });
 });
+
+describe("a first-run setup card", () => {
+  const notes: InteractivePrompt = {
+    id: "s", agent: "claude", kind: "menu", title: "Security notes", question: "Security notes",
+    body: "1. Claude can make mistakes.\nreview them, especially when running code.",
+    options: [{ label: "Continue", description: null }], multi_select: false, custom_option_index: null,
+  };
+  const theme: InteractivePrompt = {
+    id: "t", agent: "claude", kind: "menu", title: "Choose the text style that looks best with your terminal",
+    question: "Choose the text style that looks best with your terminal", body: null,
+    options: [{ label: "Auto (match terminal)", description: null }, { label: "Dark mode", description: null }, { label: "Light mode", description: null }],
+    multi_select: false, custom_option_index: null,
+  };
+
+  it("offers the notes as one Continue button and the theme picker as one button per row, none chosen for the reader", () => {
+    const one = render(notes, ["en"]);
+    expect(one).toContain("Security notes");
+    expect(one).toContain("Claude can make mistakes.");
+    const optionButtons = (html: string) => html.slice(html.indexOf("prompt-card-options")).match(/<button/g)?.length;
+    expect(optionButtons(one)).toBe(1);
+    expect(one).toContain("Continue");
+    const many = render(theme, ["en"]);
+    for (const label of ["Auto (match terminal)", "Dark mode", "Light mode"]) expect(many).toContain(label);
+    expect(optionButtons(many)).toBe(3);
+  });
+});

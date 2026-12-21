@@ -31,6 +31,7 @@ const CARD_TEXT = [
   "No goal set",
   "The question is out of view in the terminal.",
   "Show the question",
+  "Continue",
   "Set effort for this session",
   "Turn Ultracode on",
   "Turn Ultracode off",

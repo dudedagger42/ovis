@@ -550,7 +550,7 @@ export class CommandReservations {
 }
 
 export function ownsCommandDialog(sent: CommandSend, prompt: ParsedPrompt, screen: string, reader: DialogReader, readers: readonly DialogReader[]): boolean {
-  if (prompt.kind === "approval" || prompt.kind === "plan" || reader.id === "claude-confirm") return false;
+  if (prompt.kind === "approval" || prompt.kind === "plan" || reader.id === "claude-confirm" || reader.id === "claude-setup") return false;
   if (sent.form?.dialog) return sent.form.dialog === reader.id;
   const below = ownedCommandScreen(sent, screen, reader, readers);
   return below !== null && reader.parse(below, {

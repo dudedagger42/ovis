@@ -1,0 +1,31 @@
+Microsoft Windows [Version 10.0.26300.10251]
+(c) Microsoft Corporation. All rights reserved.
+
+C:\source\scratch-firstrun\w4>set CLAUDE_CONFIG_DIR=C:\source\scratch-firstrun\claude4&& set ANTHROPIC_API_KEY=sk-ant-fake-scratch-0000&& C:\Users\devel\.local\bin\claude.exe
+Welcome to Claude Code v2.1.353
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Security notes:
+
+ 1. Claude can make mistakes.
+    You're responsible for Claude's actions and should always
+    review them, especially when running code.
+
+ 2. Due to prompt injection risks, only use it with code you trust
+    Learn more: https://code.claude.com/docs/en/security
+
+ Press Enter to continue

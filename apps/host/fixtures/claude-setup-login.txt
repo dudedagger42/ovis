@@ -1,0 +1,32 @@
+Microsoft Windows [Version 10.0.26300.10251]
+(c) Microsoft Corporation. All rights reserved.
+
+C:\source\scratch-firstrun\w1>set CLAUDE_CONFIG_DIR=C:\source\scratch-firstrun\claude1&& claude
+'claude' is not recognized as an internal or external command,
+operable program or batch file.
+
+C:\source\scratch-firstrun\w1>set CLAUDE_CONFIG_DIR=C:\source\scratch-firstrun\claude1&& C:\Users\devel\.local\bin\claude.exe
+Welcome to Claude Code v2.1.353
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+ Claude Code can be used with your Claude subscription or billed based on API usage through your Console account.
+
+ Select login method:
+
+ ❯ 1. Claude account with subscription · Individual, Team, or Enterprise
+   2. Anthropic Console account · API usage billing
+   3. 3rd-party platform · Bedrock, Microsoft Foundry, Google Vertex AI

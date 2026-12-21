@@ -1,0 +1,33 @@
+Microsoft Windows [Version 10.0.26300.10251]
+(c) Microsoft Corporation. All rights reserved.
+
+C:\source\scratch-firstrun\w3>set CLAUDE_CONFIG_DIR=C:\source\scratch-firstrun\claude3&& set ANTHROPIC_API_KEY=sk-ant-fake-scratch-0000&& C:\Users\devel\.local\bin\claude.exe
+Welcome to Claude Code v2.1.353
+..........................................................
+
+     *                                       █████▓▓░
+                                 *         ███▓░     ░░
+            ░░░░░░                        ███▓░
+    ░░░   ░░░░░░░░░░                      ███▓░
+   ░░░░░░░░░░░░░░░░░░░    *                ██▓░░      ▓
+                                             ░▓▓███▓▓░
+ *                                 ░░░░
+                                 ░░░░░░░░
+                               ░░░░░░░░░░░░░░░░
+       █████████                                        *
+      ██▄█████▄██                        *
+       █████████      *
+.......█ █   █ █..........................................
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Detected a custom API key in your environment
+
+  ANTHROPIC_API_KEY: sk-ant-...nt-fake-scratch-0000
+
+  Do you want to use this API key?
+
+    Yes
+  ❯ No (recommended)
+
+  enter to confirm · esc to cancel

@@ -98,7 +98,7 @@ function claudeInputBoxEndsScreen(screen: string): boolean {
 export function claudeCardTarget(pane: HerdrPane, prompt: InteractivePrompt | null) {
   const parsed = prompt ? parsedByPublicPrompt.get(prompt) : undefined;
   // the folder-trust check comes before any session exists: its pane has none to pin (claudePendingTarget)
-  return parsed?.omoQuestion ? undefined : claudePaneTarget(pane, parsed?.responder === "claude-confirm");
+  return parsed?.omoQuestion ? undefined : claudePaneTarget(pane, parsed?.responder === "claude-confirm" || parsed?.responder === "claude-setup");
 }
 
 export async function readPrompt(paneId: string, codexHome?: string, openCodeStateDir?: string, openCodeState = defaultOpenCodeState, signal?: AbortSignal, settling?: (prompt: InteractivePrompt | null) => boolean): Promise<{ agent: string; status: string; prompt: InteractivePrompt | null; pane: HerdrPane; panes: HerdrPane[]; snapshot: SessionSnapshot; screen?: string | undefined; stale?: boolean; inputUnverified?: true | undefined; agyTarget?: string | undefined }> {
@@ -985,7 +985,7 @@ export async function shownPromptText(pane: HerdrPane, panes: HerdrPane[], optio
  * which only stands for a status someone reported. pi is not read here (shownPromptText).
  */
 const WAITING_RESPONDERS: ReadonlySet<string> = new Set([
-  "claude-approval", "claude-confirm", "claude-plan", "claude-question", "claude-scrolled", "claude-submit", "cmd-question",
+  "claude-approval", "claude-confirm", "claude-setup", "claude-plan", "claude-question", "claude-scrolled", "claude-submit", "cmd-question",
   "codex-approval", "codex-question", "codex-async-question", "codex-queued-question", "codex-menu",
   "agy-question", "agy-approval", "agy-trust", "devin-trust", "hermes-approval", "hermes-question", "hermes-input", "kiro-approval", "omo-question", "omo-review", "omo-pending",
   "omp-approval", "omp-form", "omp-question", "omp-submit", "opencode-v1-question", "opencode-question", "opencode-permission",

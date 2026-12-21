@@ -1,5 +1,6 @@
 import type { DialogReader } from "./registry.ts";
 import { readers as claude } from "./claude.ts";
+import { readers as claudeSetup } from "./claude-setup.ts";
 import { readers as claudeScrolled } from "./claude-scrolled.ts";
 import { readers as codex } from "./codex.ts";
 import { readers as copilot } from "./copilot-question.ts";
@@ -20,4 +21,4 @@ import { readers as kiro } from "./kiro.ts";
 import { readers as devin } from "./devin.ts";
 import { readers as fallback } from "./fallback.ts";
 
-export const readers: readonly DialogReader[] = [...claude, ...claudeScrolled, ...codex, ...copilot, ...omp, ...ompForm, ...omo, ...pi, ...piQuestionnaire, ...piAsk, ...piAskUser, ...hermes, ...opencode, ...agy, ...cmd, ...letta, ...dsh, ...kiro, ...devin, ...fallback];
+export const readers: readonly DialogReader[] = [...claude, ...claudeSetup, ...claudeScrolled, ...codex, ...copilot, ...omp, ...ompForm, ...omo, ...pi, ...piQuestionnaire, ...piAsk, ...piAskUser, ...hermes, ...opencode, ...agy, ...cmd, ...letta, ...dsh, ...kiro, ...devin, ...fallback];

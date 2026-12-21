@@ -737,7 +737,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
               return agyCustomEditorMatches(screen, parsed, ticks, draft);
             case "fallback-gjc-menu":
               return gjcCustomEditorMatches(screen, parsed, draft);
-            case "agy-approval": case "agy-trust": case "claude-approval": case "claude-confirm":
+            case "agy-approval": case "agy-trust": case "claude-approval": case "claude-confirm": case "claude-setup":
             case "claude-effort": case "claude-goal": case "claude-held": case "claude-model": case "claude-plan":
             case "claude-question": case "claude-scrolled": case "claude-submit": case "cmd-question": case "codex-approval":
             case "codex-async-question": case "codex-menu": case "codex-model": case "codex-question":
@@ -1086,7 +1086,7 @@ export async function answerPrompt(request: Pick<Request, "signal">, body: Promp
       // step asks, whether or not its tabs are steps (#2465; order by @jpcarranza94 in #2503). Its
       // other dialogs close a moment after the key too, and get the same wait
       if (responder === "claude-question" || responder === "claude-submit"
-        || responder === "claude-approval" || responder === "claude-plan" || responder === "claude-confirm") form.still = claudeStepStill(parsedByPublicPrompt.get(target)!);
+        || responder === "claude-approval" || responder === "claude-plan" || responder === "claude-confirm" || responder === "claude-setup") form.still = claudeStepStill(parsedByPublicPrompt.get(target)!);
       else if (target.steps || responder === "claude-scrolled") form.still = sameContent(contentId(target));
       else if (responder === "claude-model" || responder === "claude-effort" || responder === "codex-model") form.still = sameContent(lastSeen ?? contentId(target));
       else if (form.record !== undefined) form.still = sameContent(contentId(target));

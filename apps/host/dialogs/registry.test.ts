@@ -8,7 +8,7 @@ const omoPrompts = ["omo-question", "omo-typing", "omo-review", "omo-pending"];
 const order: Record<string, readonly string[]> = {
   "": ["omo-model", ...omoPrompts],
   agy: ["agy-question", "agy-approval", "agy-trust"],
-  claude: ["claude-goal", "claude-question", "claude-submit", "claude-approval", "claude-plan", "claude-confirm", "claude-model", "claude-effort", "claude-held", "claude-scrolled", "omo-model", ...omoPrompts],
+  claude: ["claude-goal", "claude-question", "claude-submit", "claude-approval", "claude-plan", "claude-confirm", "claude-setup", "claude-model", "claude-effort", "claude-held", "claude-scrolled", "omo-model", ...omoPrompts],
   cmd: ["cmd-question"],
   "dsh-tui": ["dsh-question"],
   devin: ["devin-trust"],
@@ -42,7 +42,7 @@ test("only the designated dialogs reread the screen or navigate a list", () => {
   expect([...new Set(readers.map((r) => r.reread))].sort()).toEqual(["before-commit", "each-move", "none"]);
   expect([...new Set(readers.map((r) => r.list))].sort()).toEqual(["letter-window", "none", "slider"]);
   expect(matching((r) => r.reread !== "none")).toEqual([
-    "agy-trust", "claude-confirm", "claude-effort", "claude-goal", "claude-model",
+    "agy-trust", "claude-confirm", "claude-effort", "claude-goal", "claude-model", "claude-setup",
     "cmd-question", "codex-model", "copilot-question", "devin-trust", "dsh-question",
     "fallback-gjc-menu", "letta-effort", "letta-model", "omo-model", "omo-question",
     "omp-handoff", "omp-model", "opencode-permission", "opencode-question", "pi-ask-question",
@@ -52,7 +52,7 @@ test("only the designated dialogs reread the screen or navigate a list", () => {
   expect(matching((r) => r.list !== "none")).toEqual([
     "claude-effort", "claude-model", "codex-model", "letta-model",
   ]);
-  expect(matching((r) => r.reread === "each-move")).toEqual(["copilot-question", "omp-model", "pi-questionnaire-question", "pi-questionnaire-submit"]);
+  expect(matching((r) => r.reread === "each-move")).toEqual(["claude-setup", "copilot-question", "omp-model", "pi-questionnaire-question", "pi-questionnaire-submit"]);
   expect(matching((r) => r.list === "slider")).toEqual(["claude-effort"]);
 });
 

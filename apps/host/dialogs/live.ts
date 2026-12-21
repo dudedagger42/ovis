@@ -4,6 +4,7 @@ import { registry } from "./registry.ts";
 import { CODEX_ASK_HINT_RE, CODEX_ASYNC_ASK_HINT_RE, CODEX_CONTINUE_HINT_RE } from "./codex.ts";
 import { OMO_FOOTER_LINES, OMO_HINT_LINES, OMO_NOT_FOOTER_RE, OMO_OPTIONS_HINT_RE, OMO_PENDING_HINT_RE, OMO_REVIEW_HINT_RE, OMO_TYPING_HINT_RE, omoModelListWaits } from "./omo.ts";
 import { CLAUDE_ASK_HINT_RE, CLAUDE_ASK_KEYS_RE, CLAUDE_CONFIRM_HINT_RE, CLAUDE_EFFORT_HINT_RE, claudeModelListWaits, withoutClaudeSidePanel, withoutClaudeTasks } from "./claude.ts";
+import { claudeSetupTailLive } from "./claude-setup.ts";
 import { OMP_CLIPPED_SINGLE_HINT_RE, OMP_MULTI_CLIPPED_HINT_RE, OMP_MULTI_HINT_RE, OMP_REVIEW_HINT_RE, OMP_SINGLE_CLIPPED_HINT_RE, OMP_SINGLE_HINT_RE, ompApprovalPanelShown } from "./omp.ts";
 import { HERMES_HINT_RE } from "./hermes.ts";
 import { AGY_APPROVAL_HINT_RE, AGY_ASK_HINT_RE, parseAgyTrust } from "./agy.ts";
@@ -114,7 +115,12 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
   if (prompt.responder === "agy-trust") return parseAgyTrust(screen) !== null;
   if (prompt.responder === "devin-trust") return parseDevinTrust(screen) !== null;
   if (prompt.responder === "hermes-approval") return true;
-  if (prompt.responder === "codex-menu") return ends(CODEX_CONTINUE_HINT_RE);
+  if (prompt.responder === "codex-menu") {
+    // the sign-in sub-menus (0.1xx) add a second hint row under the first: `Press esc to go back`
+    const lead = /^press esc to go back$/i.test(last) ? shown.slice(0, -1) : shown;
+    return lead.length < shown.length ? [1, 2, 3].some((span) => CODEX_CONTINUE_HINT_RE.test(lead.slice(-span).join(" ")) && (span === 1 || !CODEX_CONTINUE_HINT_RE.test(lead.slice(-span, -1).join(" "))))
+      : ends(CODEX_CONTINUE_HINT_RE);
+  }
   if (prompt.responder === "codex-question") return ends(CODEX_ASK_HINT_RE);
   if (prompt.responder === "codex-async-question") return cleanLines.slice(-4).some((line) => CODEX_ASYNC_ASK_HINT_RE.test(line)) || ends(CODEX_ASYNC_ASK_HINT_RE);
   if (prompt.responder === "claude-question") return ends(CLAUDE_ASK_HINT_RE) || ends(CLAUDE_ASK_KEYS_RE);
@@ -134,6 +140,7 @@ export function promptTailIsActive(prompt: ParsedPrompt, screen: string): boolea
   // Its fetch dialog (2.1.330) has no hint: its last row, which names the key, ends it.
   if (prompt.responder === "claude-approval") return ends(/esc to cancel.*(?:tab|ctrl\+e)|ctrl\+e to explain|^esc to cancel(?:\s*·\s*ctrl\+x ctrl\+k twice to stop background agents)?$|^(?:❯\s*)?\d+\.\s+No, and tell Claude what to do differently \(esc\)$/i);
   if (prompt.responder === "claude-confirm") return ends(CLAUDE_CONFIRM_HINT_RE);
+  if (prompt.responder === "claude-setup") return claudeSetupTailLive(last);
   if (prompt.responder === "claude-held") return true;
   // its reader takes the pill only among the screen's last rows
   if (prompt.responder === "claude-scrolled") return true;
