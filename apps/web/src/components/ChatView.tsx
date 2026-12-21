@@ -770,7 +770,8 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   // turn only when its next turn starts, so without this the chat would show nothing at all.
   const waitKey = waitingKey(machineId, paneId);
   const sentWaiting = useWaitingSends(machineId, paneId, connected);
-  const waitingShown = sentWaiting.length > 0 && state.source === "conversation";
+  // also before the pane has a conversation (a new pane reads as scrollback): the first message shows at once there too
+  const waitingShown = sentWaiting.length > 0 && (state.source === "conversation" || state.unavailable === undefined || state.unavailable === "not_found");
   const transcriptRows = useMemo((): ChatRow[] => {
     return withOutcomes.map((row, index): ChatRow => {
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };

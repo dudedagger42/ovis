@@ -182,3 +182,20 @@ test.each([true, false])("native thinking shows elapsed in its status only witho
   if (withWork) expect(footer.textContent).toBe("Thinking…");
   else expect(footer.textContent).toMatch(/Thinking…· [1-9]\d*s/);
 });
+
+test("a send on a new pane with no conversation yet shows its waiting bubble at once, not the empty state", async () => {
+  const paneId = "waiting-new-codex";
+  const key = waitingKey("local", paneId);
+  answer = { source: "scrollback", scrollback: "", turns: [] } as unknown as ConversationResponse;
+  rememberWaitingSend(key, "first words", Date.now());
+  try {
+    let applied!: () => void;
+    const read = new Promise<void>((resolve) => { applied = resolve; });
+    await page.render(createElement(SettingsProvider, null, createElement(ChatView, {
+      paneId, refreshKey: 0, connected: true, ended: false, agent: "codex", agentStatus: "idle", onMetadata: () => { applied(); },
+    })));
+    await act(async () => { await within(read, 5_000, "the conversation read"); });
+    expect(page.container.querySelector(".chat-sent-waiting-list")?.textContent ?? "").toContain("first words");
+    expect(page.container.querySelector(".chat-empty")).toBeNull();
+  } finally { act(() => { forgetWaitingSends(key); }); }
+});
