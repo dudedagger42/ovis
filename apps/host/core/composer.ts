@@ -321,24 +321,43 @@ const CODEX_ENTER_RETRIES = 3;
 const CODEX_ENTER_POLL_MS = 500;
 /** the first look at Codex's box after the Enter: the common answer is that the Enter was taken */
 const CODEX_ENTER_EARLY_MS = 100;
-const norm = (text: string): string => text.replace(/[\s\u00a0]+/g, " ").trim();
+/** Codex counts a paste's characters as code points after reading CRLF as LF, as far as its source shows (not measured
+    against 0.179), and herdr may add a space after a trailing mention: a placeholder's count may differ by this much */
+const CODEX_PASTE_COUNT_SLACK = 2;
+const squash = (text: string): string => text.replace(/\s+/g, "");
 
 /**
- * What Codex's input box holds after a send: "mine" when its row shows the message (or its first line, or a
- * `[Pasted Content N chars]` placeholder), "other" for a draft of someone else's or a screen of Codex's own, and
+ * Everything in Codex's composer, without its whitespace (wrapping moves it): the `›` row and every row under it, up to
+ * the footer, which is the last block of rows and stands under a blank one. null where no footer can be told apart.
+ * A composer too tall to show the whole draft reads as a part of it.
+ */
+function codexBoxText(rows: readonly string[]): string | null {
+  const at = rows.findLastIndex((text) => /^[›»](?: |$)/.test(text) && !/^[›»] \d+\./.test(text));
+  let end = rows.length;
+  while (end > at && rows[end - 1] === "") end--;
+  while (end > at && rows[end - 1] !== "") end--;
+  return at < 0 || end <= at ? null : squash(rows.slice(at, end).join("").slice(1));
+}
+
+/**
+ * What Codex's input box holds after a send: "mine" when the whole box is the message, or a single
+ * `[Pasted Content N chars]` placeholder whose N is the message's length, "other" for anything else (a draft of someone
+ * else's, one that only starts or ends like the message, a box that cannot be made out, a screen of Codex's own), and
  * "empty" for no draft. Only "mine" is ever pressed Enter for.
  */
 export async function codexBoxHolds(paneId: string, message: string): Promise<"mine" | "other" | "empty"> {
   // the text read alone: whether Codex draws a pasted placeholder dim was never measured, and a dim cell must not hide it
   const live = (await paneRead({ paneId, source: "detection", format: "text" })).text;
   if (codexOwnScreenOpen(live)) return "other";
+  const screen = screenFromAnsi(live);
   const typed: ScreenCell[] = [];
-  if (codexInputRow(screenFromAnsi(live), typed) !== "draft") return "empty";
-  const shown = norm(typed.map((cell) => cell.char).join(""));
-  if (shown === "") return "empty";
-  if (/^\[Pasted Content \d+ chars\]/.test(shown)) return "mine";
-  const sent = norm(message);
-  return sent !== "" && (sent.startsWith(shown) || shown.startsWith(sent.slice(0, 40))) ? "mine" : "other";
+  if (codexInputRow(screen, typed) !== "draft") return "empty";
+  if (squash(typed.map((cell) => cell.char).join("")) === "") return "empty";
+  const shown = codexBoxText(screen.rows.map((row) => row.text));
+  if (shown === null) return "other";
+  if (shown === squash(message)) return "mine";
+  const pasted = /^\[PastedContent(\d+)chars\](?:#\d+)?$/.exec(shown);
+  return pasted !== null && Math.abs(Number(pasted[1]) - [...message].length) <= CODEX_PASTE_COUNT_SLACK ? "mine" : "other";
 }
 
 const AGENT_BOX_READS = 3;

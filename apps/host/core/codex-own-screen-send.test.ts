@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { HerdrError } from "../herdr/client.ts";
-import { createSubmitText } from "./composer.ts";
+import { codexBoxHolds, createSubmitText } from "./composer.ts";
 
 /**
  * A Chat send to a Codex pane with one of Codex's own screens up (recorded: apps/web/src/lib/fixtures-input-rows/codex,
@@ -220,9 +220,20 @@ it("answers pasted_not_sent after three more Enters when the box still holds the
   expect(enters()).toHaveLength(3);
 });
 
-it("takes the second of three Enters as enough, and the message's own first line as this send", async () => {
-  pasting("a long prompt a long prompt", (pressed) => pressed === 2);
-  expect(await sendLong()).toBeUndefined();
+/** the plain screen with `rows` in the composer, over the model line */
+const composer = (...rows: string[]): string => `\n  Local  ctrl+x b cycle\n\n\n› ${rows.join("\n")}\n\n  GPT-6.2-Sol medium · /tmp/work\n`;
+const holds = (message: string, ...rows: string[]) => { screen = composer(...rows); return codexBoxHolds("w:p1", message); };
+
+it("takes the second of three Enters as enough, and a message wrapped over rows as this send", async () => {
+  screen = composer("Ask Codex to do anything").replace("medium", "medium\n  ? for shortcuts");
+  const empty = screen;
+  let pressed = 0;
+  onCall = (call) => {
+    if (call.method === "agent.prompt") screen = composer("please look at the failing", "  build and say why");
+    if (call.method === "pane.send_keys" && ++pressed === 2) screen = empty;
+  };
+  const message = "please look at the failing build and say why";
+  expect(await submit()("w:p1", message, message, Date.now()).catch((error: unknown) => error)).toBeUndefined();
   expect(enters()).toHaveLength(2);
 });
 
@@ -237,14 +248,37 @@ it("never presses Enter over another draft or an already submitted send", async 
   expect(enters()).toEqual([]);
 });
 
+it("takes the box as this send only when all of it is the message", async () => {
+  expect(await holds("ok", "ok")).toBe("mine");
+  expect(await holds("first line\n\nthird line", "first line", "", "  third line")).toBe("mine");
+  expect(await holds("a".repeat(30), "a".repeat(20), `  ${"a".repeat(10)}`)).toBe("mine");
+  // a new draft that starts like the send, or that the send starts with
+  expect(await holds("ok", "ok, and also delete the old branch")).toBe("other");
+  expect(await holds("ok", "ok", "  and also delete the old branch")).toBe("other");
+  expect(await holds("hello from chat", "hello from chat later")).toBe("other");
+  expect(await holds("hello from chat", "h")).toBe("other");
+  expect(await holds("a message long enough to share its first forty characters", "a message long enough to share its first", "  words only")).toBe("other");
+  expect(await holds("first line\nsecond line", "first line")).toBe("other");
+});
+
+it("takes a pasted placeholder as this send only when its count is the message's", async () => {
+  const message = "x".repeat(4200);
+  for (const row of ["[Pasted Content 4200 chars]", "[Pasted Content 4201 chars]", "[Pasted Content 4200 chars] #2"]) expect(await holds(message, row), row).toBe("mine");
+  // a code point outside the BMP counts once
+  expect(await holds("😀".repeat(1500), "[Pasted Content 1500 chars]")).toBe("mine");
+  for (const row of ["[Pasted Content 8000 chars]", "[Pasted Content 4100 chars]", "[Pasted Content 4200 chars] and more"]) expect(await holds(message, row), row).toBe("other");
+  expect(await holds("ok", "[Pasted Content 4200 chars]")).toBe("other");
+});
+
 it("reads the box from the plain screen alone, as recorded from Codex 0.179 on Windows (a long paste, Enter swallowed)", async () => {
   const frame = (row: string, hint: string): string => `\n  Local  ctrl+x b cycle\n\n\n${row}\n\n  GPT-6.2-Sol medium · B:\\Claude\\scratch-codex${hint}`;
   screen = frame("› Ask Codex to do anything", "\n  ← for agents · ? for shortcuts");
+  const pasted = "p".repeat(3662);
   onCall = (call) => {
     if (call.method === "agent.prompt") screen = frame("› [Pasted Content 3662 chars]", "");
     if (call.method === "pane.send_keys") screen = frame("› Ask Codex to do anything", "\n  ← for agents · ? for shortcuts");
   };
-  expect(await sendLong()).toBeUndefined();
+  expect(await submit()("w:p1", pasted, pasted, Date.now()).catch((error: unknown) => error)).toBeUndefined();
   expect(enters()).toHaveLength(1);
 });
 
