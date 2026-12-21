@@ -24,7 +24,7 @@ export const TERMINAL_LINE_LIMIT = 32_768;
 const keyLifetimes = new Map<string, string | null | undefined>();
 function lifetimeOf(owner: string): string | null | undefined {
   const pane = paneStateKey(PREFIX + owner);
-  return pane ? paneLifetimes.generation(pane.machineId) : undefined;
+  return pane ? paneLifetimes.effective(pane.machineId) : undefined;
 }
 export function readTerminalDraft(owner: string): string {
   if (memory.has(owner)) return memory.get(owner)!;
@@ -71,7 +71,7 @@ paneLifetimes.onRetire((machineId) => {
     const pane = paneStateKey(PREFIX + owner);
     if (pane?.machineId !== machineId) continue;
     // a key typed under the herdr the PC still has (storage took its record late) stays where it is
-    if (memory.has(owner) && keyLifetimes.has(owner) && keyLifetimes.get(owner) === paneLifetimes.generation(machineId)) continue;
+    if (memory.has(owner) && keyLifetimes.has(owner) && keyLifetimes.get(owner) === paneLifetimes.effective(machineId)) continue;
     keyLifetimes.delete(owner);
     const line = memory.get(owner);
     if (unsaved.delete(owner) && line !== undefined) paneLifetimes.keep(machineId, pane.paneId, "line", line);

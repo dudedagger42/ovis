@@ -235,7 +235,7 @@ export function markUnanswered(key: string, now = Date.now()): void {
     return true;
   };
   const machine = key.slice(0, key.indexOf(":"));
-  const lifetime = paneLifetimes.generation(machine);
+  const lifetime = paneLifetimes.effective(machine);
   pane.sends = pane.sends.flatMap((send) => !due(send) ? [send] : written(send) ? []
     : [{ ...send, unanswered: true as const, ...(typeof lifetime === "string" ? { herdr: lifetime } : {}) }]);
   stored();
@@ -298,7 +298,7 @@ const restoredSends = new Map<string, { send: WaitingSend; claimed: readonly str
 function adoptRestored(key: string): void {
   const sends = restoredSends.get(key);
   if (sends === undefined) return;
-  const lifetime = paneLifetimes.generation(key.slice(0, key.indexOf(":")));
+  const lifetime = paneLifetimes.effective(key.slice(0, key.indexOf(":")));
   if (typeof lifetime !== "string") return;
   restoredSends.delete(key);
   const same = sends.filter(({ send }) => send.herdr === lifetime);
@@ -382,7 +382,7 @@ export function forgetWaitingBaseline(key: string): void {
  * ids unnoticed, so its baselines go with the connection.
  */
 export function clearMachineWaitingSends(machineId: string): void {
-  if (typeof paneLifetimes.generation(machineId) !== "string") { forgetMachineWaitingSends(machineId); return; }
+  if (typeof paneLifetimes.effective(machineId) !== "string") { forgetMachineWaitingSends(machineId); return; }
   let changed = false;
   for (const [key, pane] of waiting) {
     if (!key.startsWith(`${machineId}:`)) continue;
@@ -412,7 +412,7 @@ export function pruneWaitingSends(machines: readonly Machine[]): void {
     if (machine.state !== "connected" || machine.snapshot === null) continue;
     // a roster read from a herdr this page already left (paneLifetimes skipped it) proves no pane closed
     const lifetime = machine.snapshot.herdr_lifetime;
-    if (lifetime !== undefined && lifetime !== paneLifetimes.generation(machine.id)) continue;
+    if (lifetime !== undefined && lifetime !== paneLifetimes.effective(machine.id)) continue;
     const open = new Set(machine.snapshot.panes.map((pane) => waitingKey(machine.id, pane.pane_id)));
     for (const key of listedPanes.get(machine.id) ?? []) {
       if (!open.has(key)) forgetWaitingSends(key);

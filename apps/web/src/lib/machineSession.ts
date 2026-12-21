@@ -122,7 +122,7 @@ export class MachineSession {
   }
 
   private knownHerdr(lifetime: string | undefined): boolean {
-    return lifetime !== undefined && paneLifetimes.generation(this.machineId) === lifetime;
+    return lifetime !== undefined && paneLifetimes.effective(this.machineId) === lifetime;
   }
 
   get scope(): string | null { return this.currentScope; }

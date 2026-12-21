@@ -253,7 +253,7 @@ export class DocPanels {
   private readonly wanted = new Set<string>();
   private version = 0;
 
-  constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.generation(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID() }: DocPanelsOptions = {}) {
+  constructor({ storage = paneLifetimes.paneStorage, generation = (machineId) => paneLifetimes.effective(machineId), storedKeys = localKeys, newId = () => crypto.randomUUID() }: DocPanelsOptions = {}) {
     this.storage = storage;
     this.generation = generation;
     this.storedKeys = storedKeys;

@@ -44,12 +44,15 @@ export function storedView(lenses: PaneLenses, picks: ReadonlyMap<string, PaneVi
   return keep ? lenses.of(key, hasAgent, coarse) : lenses.peek(key, hasAgent, coarse);
 }
 
-/** Whether two lens keys are the same pane under the same herdr (a lifetime named or not named is the same one), the pane drawn both times */
+/** How long a chat stays one while herdr reads no agent in its pane (a test sets it) */
+export const AGENT_GONE_GRACE = { ms: 4_000 };
+
+/** Whether two lens keys are the same pane under the same herdr: a lifetime never named before matches, another one never does */
 function sameLensPane(previous: string, next: string): boolean {
   try {
     const before = JSON.parse(previous) as unknown[], after = JSON.parse(next) as unknown[];
     if (!Array.isArray(before) || !Array.isArray(after) || before[0] === null) return false;
-    const lifetimes = before[2] === null || after[2] === null || before[2] === after[2];
+    const lifetimes = before[2] === null || before[2] === after[2];
     return before[0] === after[0] && before[1] === after[1] && lifetimes && before[6] === after[6];
   } catch { return false; }
 }
@@ -87,8 +90,19 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     }
     return new PaneLenses(settings.defaultView);
   }, [settings.defaultView]);
-  const lifetime = useSyncExternalStore(paneLifetimes.subscribe, () => paneLifetimes.generation(selectedMachineId));
-  const lensKey = JSON.stringify([selectedPaneId, selectedMachineId, lifetime ?? null, selectedPane !== null, selectedAgent !== null, terminalAttach, settings.defaultView]);
+  const lifetime = useSyncExternalStore(paneLifetimes.subscribe, () => paneLifetimes.effective(selectedMachineId));
+  // A pane whose agent reads as gone keeps the chat only for a moment (herdr's detection blips while Codex starts a turn): an
+  // agent that has really exited leaves a shell, where a chat's text would run as a command
+  const agentless = selectedPane !== null && selectedAgent === null;
+  const agentlessPane = agentless ? `${selectedMachineId}\u0000${selectedPaneId}` : null;
+  const [graceOver, setGraceOver] = useState<string | null>(null);
+  useEffect(() => {
+    if (agentlessPane === null) { setGraceOver(null); return; }
+    const timer = setTimeout(() => setGraceOver(agentlessPane), AGENT_GONE_GRACE.ms);
+    return () => clearTimeout(timer);
+  }, [agentlessPane]);
+  const agentGone = agentlessPane !== null && graceOver === agentlessPane;
+  const lensKey = JSON.stringify([selectedPaneId, selectedMachineId, lifetime ?? null, selectedPane !== null, selectedAgent !== null, terminalAttach, settings.defaultView, agentGone]);
   // a link's or an alert's lens was for the pane it named under the herdr then: a pane ID another
   // herdr gave out again is not that pane, so the lens it named goes with that herdr
   const drawnUnder = useRef({ machineId: selectedMachineId, lifetime });
@@ -107,7 +121,7 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
       view = storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, selectedPane ? selectedAgent !== null : null, terminalAttach);
       // A chat stays a chat while the same pane's agent or roster entry blips (herdr's detection while Codex starts a turn, a
       // refreshed snapshot, a herdr that named no lifetime for one read): only another pane, another herdr or the user's pick moves it
-      if (view === "terminal" && lens.view === "chat" && chatPane.current !== null && sameLensPane(chatPane.current, lensKey)) view = "chat";
+      if (view === "terminal" && lens.view === "chat" && !agentGone && chatPane.current !== null && sameLensPane(chatPane.current, lensKey)) view = "chat";
     }
   }
   let shown = view;

@@ -515,6 +515,9 @@ describe("waiting sends", () => {
     const key = before.waitingKey(machine, "w1:p1");
     unanswered(before, machine, key, "said before the reload", Date.now() - WAITING_SEND_MS);
     const kept = new Map(tab.items);
+    // the reload: a new page has proven no herdr for the PC (this test shares one page, which would call it a blip)
+    const page = paneLifetimes as unknown as { proven: Map<string, string>; generations: Map<string, unknown> };
+    page.proven.delete(machine); page.generations.delete(machine);
     paneLifetimes.observe([{ id: machine, snapshot: { panes: [] } } as unknown as Machine], (item) => item.pane_id);
     for (const [name, value] of kept) tab.items.set(name, value);
     const after = await tab.load("kept-offline-after");

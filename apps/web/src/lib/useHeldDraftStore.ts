@@ -14,7 +14,7 @@ export function useHeldDraftStore({ paneId, machineId, draftState, draft, setDra
   }, [draftState, paneId, machineId, draft]);
   // Another herdr took the PC's pane IDs (lib/paneLifetime.ts): the input held for the last one's
   // pane is not this one's. Read again before paint, without the reattach a pane change brings.
-  const lifetime = useSyncExternalStore(paneLifetimes.subscribe, () => paneLifetimes.generation(machineId));
+  const lifetime = useSyncExternalStore(paneLifetimes.subscribe, () => paneLifetimes.effective(machineId));
   const lifetimeRef = useRef(lifetime);
   useLayoutEffect(() => {
     if (lifetimeRef.current === lifetime) return;

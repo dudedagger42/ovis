@@ -6,6 +6,9 @@ import "./PaneTerminal.css";
 
 import { HerdrSocket } from "../lib/ws.ts";
 import { paneLifetimes } from "../lib/paneLifetime.ts";
+
+/** only text moved to recovery since this page loaded is told of in its pane: an older move may belong to a pane ID a new herdr reused */
+const PAGE_LOADED_AT = Date.now();
 import { MachineSession, type MachineMessage } from "../lib/machineSession.ts";
 import { useMachineSessions } from "../lib/machineSessionContext.tsx";
 import { ViewportIntentGate } from "../lib/viewportIntent.ts";
@@ -898,7 +901,7 @@ export function PaneTerminal({
   );
   const answerLeft = answerLeftOwner !== null && answerLeftAt !== null ? { owner: answerLeftOwner, at: answerLeftAt } : null;
   const unsentList = useSyncExternalStore(paneLifetimes.subscribe, paneLifetimes.unsent);
-  const movedHere = paneId === null ? [] : unsentList.filter((item) => item.machine_id === machineId && item.pane_id === paneId && item.kind === "message");
+  const movedHere = paneId === null ? [] : unsentList.filter((item) => item.machine_id === machineId && item.pane_id === paneId && item.kind === "message" && item.at >= PAGE_LOADED_AT);
   const unsentMoved = movedHere.length === 0 ? null : Math.max(...movedHere.map((item) => item.at));
   const noticesDocked = presented && paneId !== null && chatView && !secretActive && !observing && !ended;
   const canTakeOver = socketRef.current?.canTakeOver() === true;

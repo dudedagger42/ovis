@@ -64,7 +64,7 @@ export function useChatPrompt({
     const readPrompt = async (): Promise<void> => {
       const sent = sentKeyRef.current;
       const session = sessionRef.current;
-      const lifetime = paneLifetimes.generation(machineId);
+      const lifetime = paneLifetimes.effective(machineId);
       let quick = false;
       try {
         const next = await fetchPanePromptState(paneId, controller.signal);
@@ -72,7 +72,7 @@ export function useChatPrompt({
           failedPromptReads.current = 0;
           setPromptStale(false);
           // a read begun under a herdr that has gone since draws no card and keeps nothing for the new one
-          if (paneLifetimes.generation(machineId) === lifetime) {
+          if (paneLifetimes.effective(machineId) === lifetime) {
             // The old card, a blank frame and a fallback menu can all precede Claude's redraw.
             // Bound the wait so a resize that doesn't change the ID still lets the user answer.
             if (needsReflowRead() && reflowRetries > 0

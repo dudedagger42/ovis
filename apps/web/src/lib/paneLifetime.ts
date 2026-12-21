@@ -229,9 +229,10 @@ export class PaneLifetimes {
    * Only the page
    * that saw the stored herdr go retires the stored state; a page that is behind another tab
    * leaves it alone, and keeps its own state in memory until it catches up. A snapshot that names
-   * no herdr after one was proven proves neither: the panes it draws get none of the stored state,
-   * which stays where it is until a snapshot names a herdr again, and what is typed meanwhile goes
-   * to recovery then.
+   * no herdr after one was proven keeps that herdr's state where it is, in storage (effective): when the
+   * same herdr is named again nothing was lost, and nothing is moved. Another one named then, or any
+   * herdr after a page that never proved one, sends the stored state and what was typed meanwhile
+   * to recovery.
    */
   observe(machines: readonly Pick<Machine, "id" | "snapshot">[], title?: (pane: HerdrPane) => string): void {
     const changed: string[] = [];

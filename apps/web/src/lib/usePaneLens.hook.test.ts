@@ -5,7 +5,7 @@ import * as api from "./api.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { usePaneLens, usePaneLensState } from "./usePaneLens.ts";
+import { AGENT_GONE_GRACE, usePaneLens, usePaneLensState } from "./usePaneLens.ts";
 import type { PaneView } from "./actions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import type { TerminalPeek } from "./terminalPeek.ts";
@@ -185,6 +185,38 @@ describe("usePaneLens keeps a chat the user is in", () => {
     const { seen, Probe } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
     await page.render(createElement(Probe, { paneId: "w1:p3", agent: "codex", tick: 1 }));
     await page.render(createElement(Probe, { paneId: "w1:p3", agent: null, tick: 2 }));
+    expect(seen.view).toBe("terminal");
+  });
+
+  it("leaves the chat for the terminal once the agent is gone for good, as a shell's prompt would run the text", async () => {
+    const was = AGENT_GONE_GRACE.ms;
+    AGENT_GONE_GRACE.ms = 30;
+    try {
+      const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
+      link({ machine_id: "local", pane_id: "w1:p5", view: "chat" });
+      await page.render(createElement(Probe, { paneId: "w1:p5", agent: "codex", tick: 1 }));
+      expect(seen.view).toBe("chat");
+      link(null);
+      await page.render(createElement(Probe, { paneId: "w1:p5", agent: null, tick: 2 }));
+      expect(seen.view).toBe("chat");
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
+      expect(seen.view).toBe("terminal");
+    } finally { AGENT_GONE_GRACE.ms = was; }
+  });
+
+  it("does not carry a chat over to a different herdr that reused the pane ID, even after a read that named none", async () => {
+    const machine = (lifetime?: string) => ({ id: "local", snapshot: { herdr_lifetime: lifetime, panes: [] } }) as unknown as Parameters<typeof paneLifetimes.observe>[0][number];
+    paneLifetimes.observe([machine("L1")]);
+    const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
+    link({ machine_id: "local", pane_id: "w1:p6", view: "chat" });
+    await page.render(createElement(Probe, { paneId: "w1:p6", agent: "codex", tick: 1 }));
+    expect(seen.view).toBe("chat");
+    link(null);
+    await act(async () => { paneLifetimes.observe([machine(undefined)]); });
+    await page.render(createElement(Probe, { paneId: "w1:p6", agent: "codex", tick: 2 }));
+    expect(seen.view).toBe("chat");
+    await act(async () => { paneLifetimes.observe([machine("L2")]); });
+    await page.render(createElement(Probe, { paneId: "w1:p6", agent: "codex", tick: 3 }));
     expect(seen.view).toBe("terminal");
   });
 });

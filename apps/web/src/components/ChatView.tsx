@@ -277,12 +277,12 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   sessionRef.current = agentSession;
   const promptNow = useRef(prompt);
   promptNow.current = prompt;
-  const cardLifetime = paneLifetimes.generation(machineId);
+  const cardLifetime = paneLifetimes.effective(machineId);
   const heldCardText = heldCardTextFor(paneStorageId(machineId, paneId));
   const trackCardText = (promptId: string, lifetime: string | null | undefined, text: string, cardGone = false): void => {
     const key = paneStorageId(machineId, paneId);
     // typed for a herdr that has gone since: recovery offers it, the pane that took its ID never gets it
-    if (paneLifetimes.generation(machineId) !== lifetime) {
+    if (paneLifetimes.effective(machineId) !== lifetime) {
       if (text.trim() !== "") paneLifetimes.keep(machineId, paneId, "message", text);
       return;
     }
