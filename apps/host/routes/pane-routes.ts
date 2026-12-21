@@ -105,6 +105,15 @@ function pagePromptsOf(raw: string | null): number | undefined {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : undefined;
 }
 
+/** one Codex pane's thread names go one after another, so an older name cannot land last */
+const codexNaming = new Map<string, Promise<void>>();
+
+function queueCodexThreadName(paneId: string, name: string): void {
+  const next = (codexNaming.get(paneId) ?? Promise.resolve()).then(() => nameCodexThread(paneId, name));
+  codexNaming.set(paneId, next);
+  void next.then(() => { if (codexNaming.get(paneId) === next) codexNaming.delete(paneId); });
+}
+
 /** `thread/name/set` for a Codex pane's own thread (codex-command.ts `rename`); a failure leaves the pane's name as it was set. */
 async function nameCodexThread(paneId: string, name: string): Promise<void> {
   try {
@@ -128,7 +137,7 @@ export async function handlePaneRequest(request: Request, url: URL, pathname: st
     try {
       await paneRename(payload.pane_id, payload.label.length === 0 ? null : payload.label);
       // best effort, never typed: a Codex pane with a conversation Ovis serves takes the name as its thread's too
-      if (payload.label.trim() !== "") void nameCodexThread(payload.pane_id, payload.label.trim());
+      if (payload.label.trim() !== "") queueCodexThreadName(payload.pane_id, payload.label.trim());
       return jsonResponse({ ok: true });
     } catch (error) {
       return errorResponse(error);

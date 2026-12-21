@@ -408,7 +408,9 @@ const AgentItem = memo(function AgentItem({ base, agent, agentLabel, count, rowT
   );
   const pressPane = useContext(PanePressContext);
   const { machine } = base;
-  const pane = useRosterPane(machine.id, base.entry.pane);
+  const live = useRosterPane(machine.id, base.entry.pane);
+  // `base` carries a name just typed here; a label the roster changes is structural, so `base` has that too
+  const pane = live.label === base.entry.pane.label ? live : { ...live, label: base.entry.pane.label };
   const entry = { ...base.entry, pane, agent, agentLabel };
   const row = { machine, entry };
   const { online, title, ownTitle, name, mark, context, place, markKind, tokens } = describeAgent(row, oneLine, count, rowTokens, t, autoLabels);
@@ -542,7 +544,12 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
   // pins, locks, mutes and named groups, shared with the host tree's agent rows (agentOwnMenu.ts)
   const ownMenu = useAgentOwnMenu(structure, watching);
   const structuralRows = useMemo(() => new Map(ownMenu.allRows.map((row) => [sidebarPinKey(row.machine.id, row.entry.pane.pane_id), row])), [ownMenu.allRows]);
-  const machines = useOptimisticMachines(useRosterMachines(structure, structuralRows.size > 0));
+  const liveMachines = useRosterMachines(structure, structuralRows.size > 0);
+  // the roster store puts its own snapshots back, so a typed name is laid over them again
+  const machines = useOptimisticMachines(useMemo(() => applyPaneLabels(liveMachines, labels), [liveMachines, labels]));
+  // what a rename's later cleanup reads: the roster as it is then, not as it was when the name was typed
+  const latestRoster = useRef(optimistic);
+  useLayoutEffect(() => { latestRoster.current = optimistic; }, [optimistic]);
   const [renaming, setRenaming] = useState<AgentRow | null>(null);
   const canRename = (row: AgentRow): boolean => !watching && row.machine.view_only !== true && machineOnline(row.machine) && (appLayout === undefined || appLayout(row.machine.id).arrange || appLayout(row.machine.id).paneName === true);
   const renameRow = (row: AgentRow, label: string): Promise<void> => {
@@ -554,7 +561,7 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
     return renamePane(entry.pane.pane_id, label, machine.id).then(() => {
       setLabels((held) => { const own = held.get(key); return own === undefined ? held : new Map(held).set(key, { ...own, settledAt: Date.now() }); });
       // a roster that never moves (the same label again) lets go too
-      globalThis.setTimeout(() => setLabels((held) => settledPaneLabels(optimistic, held, Date.now())), PANE_LABEL_SETTLE_MS + 100);
+      globalThis.setTimeout(() => setLabels((held) => settledPaneLabels(latestRoster.current, held, Date.now())), PANE_LABEL_SETTLE_MS + 100);
     }, (reason: unknown) => {
       setLabels((held) => { const next = new Map(held); if (before === undefined) next.delete(key); else next.set(key, before); return next; });
       throw reason;

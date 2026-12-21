@@ -4,6 +4,7 @@
   and keeps after a reload; an empty name restores the default. A herdr-core PC that a Herdr app
   arranges (where tabs and splits stay the app's) now names panes too, as a label of their own; a PC
   that does not say so keeps the menu as before.
-- Renaming a Codex pane also names its conversation (Codex's own thread name), best effort and never
-  typed into the terminal; Claude Code keeps its own title. hc has no terminal rename, so the Herdr
+- Where Ovis serves a Codex through its app server (`OVIS_CODEX_APP_SERVER`, off by default),
+  renaming its pane also names its conversation (Codex's own thread name), best effort and never
+  typed into the terminal. Claude Code keeps its own title. hc has no terminal rename, so the Herdr
   app and TUI keep showing the name the terminal was started with.

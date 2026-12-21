@@ -491,7 +491,7 @@ export function PaneCanvas({ snapshot, pane, selectedPaneId, onSelect, onChanged
   const target = menu ? snapshot?.panes.find((item) => item.pane_id === menu.paneId) : null;
   type MenuUse = (name: "split_by_menu" | "close_pane_by_menu") => void;
   const layoutItems = (target: HerdrPane, use: MenuUse): RowMenuItem[] => [
-    // herdr-core names no pane, and swaps, zooms and resizes none (lib/machineContext.tsx `arrange`)
+    // a herdr-core the Herdr app arranges swaps, zooms and resizes none, but may name one (lib/machineContext.tsx `arrange`, `paneName`)
     ...(!(appLayout.arrange || appLayout.paneName) ? [] : [{ id: "rename", label: t("Rename pane"), icon: Pencil, run: () => setRenaming(target) }]),
     ...((appLayout.arrange || appLayout.paneName) && target.label ? [{ id: "clear-name", label: t("Clear pane name"), icon: Eraser, run: () => run(() => api.renamePane(target.pane_id, "")) }] : []),
     ...(appLayout.arrange && pane && target.pane_id !== pane.pane_id ? [{ id: "swap-focused", label: t("Swap with focused pane"), icon: ArrowLeftRight,
