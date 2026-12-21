@@ -37,13 +37,13 @@ describe("pane label overrides", () => {
   });
 
   it("keeps a name to its herdr: a restarted herdr's pane with the same id does not inherit it", () => {
-    const effective = spyOn(paneLifetimes, "effective").mockReturnValue("herdr-1");
+    const generation = spyOn(paneLifetimes, "generation").mockReturnValue("herdr-1");
     try {
       const typed = one(held("new", "old"));
       expect(labelOf(applyPaneLabels([machine("old")], typed))).toBe("new");
-      effective.mockReturnValue("herdr-2");
+      generation.mockReturnValue("herdr-2");
       expect(applyPaneLabels([machine("old")], typed)[0]!.snapshot).toEqual(machine("old").snapshot);
       expect(settledPaneLabels([machine("old")], typed, 0).size).toBe(0);
-    } finally { effective.mockRestore(); }
+    } finally { generation.mockRestore(); }
   });
 });

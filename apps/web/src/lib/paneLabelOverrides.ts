@@ -13,7 +13,7 @@ export const PANE_LABEL_SETTLE_MS = 5000;
 
 const SEP = "\u0000";
 /** keyed by the herdr lifetime too: a herdr that restarts may give a pane the same id */
-export const paneLabelKey = (machineId: string, paneId: string): string => [machineId, paneLifetimes.effective(machineId) ?? "", paneId].join(SEP);
+export const paneLabelKey = (machineId: string, paneId: string): string => [machineId, paneLifetimes.generation(machineId) ?? "", paneId].join(SEP);
 const normal = (label: string | null | undefined): string | null => (label ?? "").trim() || null;
 
 /** the machines with the overridden labels; the same array while none applies, so memoised rows hold */
@@ -52,7 +52,7 @@ export function settledPaneLabels(machines: readonly Machine[], overrides: PaneL
     const machine = machines.find((item) => item.id === machineId);
     const pane = machine?.snapshot?.panes.find((item) => item.pane_id === paneId);
     const gone = machine !== undefined && machine.snapshot !== null && pane === undefined;
-    const stale = lifetime !== (paneLifetimes.effective(machineId!) ?? "");
+    const stale = lifetime !== (paneLifetimes.generation(machineId!) ?? "");
     const moved = pane !== undefined && normal(pane.label) !== held.was;
     const old = held.settledAt !== null && now - held.settledAt >= PANE_LABEL_SETTLE_MS;
     if (gone || stale || moved || old) (next ??= new Map(overrides)).delete(key);
