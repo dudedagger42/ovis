@@ -2780,6 +2780,28 @@ describe("the usage key of a Claude config directory", () => {
     }
   });
 
+  it("names no account where only one of a ~/.claude's two files cannot be told, or its own is signed out", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      const dir = join(root, ".claude");
+      const inner = join(dir, ".claude.json");
+      mkdirSync(dir);
+      writeFileSync(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-outer" } }));
+      writeFileSync(inner, JSON.stringify({ oauthAccount: { accountUuid: "u-inner" } }));
+      for (const failing of [inner, join(root, ".claude.json")]) {
+        const read = usageRead.readText;
+        using _read = spyOn(usageRead, "readText").mockImplementation((path) => path === failing ? null : read(path));
+        expect(claudeUsageKey(dir)).toBeNull();
+      }
+      writeFileSync(inner, "{ torn");
+      expect(claudeUsageKey(dir)).toBeNull();
+      writeFileSync(inner, JSON.stringify({}));
+      expect(claudeUsageKey(dir)).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("is null when the file is missing, not JSON, or names no account", () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
     try {

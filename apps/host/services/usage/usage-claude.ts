@@ -5,6 +5,7 @@ import { readStatusline, type StatuslinePayload } from "../../agents/claude/stat
 import type { UsageCredits, UsageWindow } from "../../../../packages/protocol/protocol.ts";
 import { gjcRecorded } from "./usage-recorded-gjc.ts";
 import { ompRecorded } from "./usage-recorded-omp.ts";
+import { userHome } from "../../../../packages/protocol/user-home.ts";
 import { FRESH_MS, USER_AGENT, type UsageContext, type Account, type SignIn, type Found, type CredentialHome, type UsageProvider, record, text, number, percent, parseJson, readText, isoTime, requestJson, siblingDirs, keychainOrFile, startOf, fromKeychain } from "./usage-read.ts";
 
 // ---- Claude Code: keychain `Claude Code-credentials` on macOS, else ~/.claude/.credentials.json ----
@@ -23,22 +24,27 @@ function accountIn(source: string | null): Account | null {
   return id ? { id, label: text(oauth["emailAddress"]) } : null;
 }
 
-const signedInKeys = new Map<string, { stamp: string; key: string | null }>();
+const signedInKeys = new Map<string, { stamp: string; key: string }>();
 
 /**
- * The usage-report key (`claude:<accountUuid>`, as `accountKey` makes it) one `.claude.json` names; read again only when
- * the file changes. A read that fails is not remembered.
+ * The usage-report key (`claude:<accountUuid>`, as `accountKey` makes it) one `.claude.json` names; "" where it names
+ * none, null where there is no file, undefined where it cannot be told (a failed stat or read, not JSON). Read again
+ * only when the file changes; undefined is not remembered.
  */
-function signedInKey(config: string): string | null {
+function signedInKey(config: string): string | null | undefined {
   let stamp: string;
   // ctime and inode too: a file copied or moved into place can keep the old size and mtime
-  try { const stat = statSync(config); stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}:${stat.size}`; } catch { signedInKeys.delete(config); return null; }
+  try { const stat = statSync(config); stamp = `${stat.mtimeMs}:${stat.ctimeMs}:${stat.ino}:${stat.size}`; } catch (error) {
+    signedInKeys.delete(config);
+    const code = (error as { code?: unknown }).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? null : undefined;
+  }
   const known = signedInKeys.get(config);
   if (known?.stamp === stamp) return known.key;
   const source = readText(config);
-  if (source === null) { signedInKeys.delete(config); return null; }
+  if (parseJson(source) === null) { signedInKeys.delete(config); return undefined; }
   const account = accountIn(source);
-  const key = account ? `claude:${account.id}` : null;
+  const key = account ? `claude:${account.id}` : "";
   signedInKeys.set(config, { stamp, key });
   return key;
 }
@@ -47,14 +53,17 @@ function signedInKey(config: string): string | null {
  * The usage-report key of the account a Claude Code config directory is signed in as: a default `~/.claude` keeps
  * its `.claude.json` in the home around it (the pane's home, which may not be the server's), any other one in itself.
  * `~/.claude` named by CLAUDE_CONFIG_DIR reads its own, which a transcript path cannot tell apart from the default:
- * when both name an account and they differ, null. Null when none is named.
+ * when both name an account and they differ, or either cannot be told, null. A `.claude` outside the server's home
+ * whose own file names none is signed out, and takes no account from the file around it. Null when none is named.
  */
 export function claudeUsageKey(configDir: string): string | null {
-  const name = basename(resolve(configDir));
-  if ((process.platform === "win32" ? name.toLowerCase() : name) !== ".claude") return signedInKey(join(configDir, ".claude.json"));
+  const fold = (path: string) => process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path);
+  if (basename(fold(configDir)) !== ".claude") return signedInKey(join(configDir, ".claude.json")) || null;
   const implicit = signedInKey(join(dirname(resolve(configDir)), ".claude.json"));
   const named = signedInKey(join(configDir, ".claude.json"));
-  return implicit !== null && named !== null && implicit !== named ? null : implicit ?? named;
+  if (implicit === undefined || named === undefined) return null;
+  if (named === "" && dirname(fold(configDir)) !== fold(userHome())) return null;
+  return implicit && named && implicit !== named ? null : implicit || named || null;
 }
 
 /**
