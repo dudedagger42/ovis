@@ -14,10 +14,10 @@ export interface ComposerChip { start: number; end: number; n: number; src: stri
  * The draft's images as small thumbnail chips with an x, drawn over the box's `[Image #n]` labels: the box keeps the
  * label text (the caret, undo and the saved draft all follow it), and this layer paints each label over with
  * the chip, in the box's own font and wrapping, so the raw marker is never seen. The layer takes no pointer,
- * but the x of each chip.
+ * but the x of each chip. Without `onRemove` (a read-only box) the chips have no x.
  */
 export function ComposerImageChips({ field, chips, boxRef, onRemove }: {
-  field: string; chips: readonly ComposerChip[]; boxRef: RefObject<HTMLTextAreaElement | null>; onRemove: (chip: ComposerChip) => void;
+  field: string; chips: readonly ComposerChip[]; boxRef: RefObject<HTMLTextAreaElement | null>; onRemove?: ((chip: ComposerChip) => void) | undefined;
 }) {
   const t = useT();
   const layer = useRef<HTMLDivElement>(null);
@@ -50,11 +50,11 @@ export function ComposerImageChips({ field, chips, boxRef, onRemove }: {
         <span className="absolute inset-y-0 left-0 right-0 flex items-center gap-[var(--space-1)] pl-[var(--space-1)] text-text-strong font-mono text-[0.85em] whitespace-nowrap">
           <ImageChipThumb src={chip.src} />
           <span aria-hidden="true">#{chip.n}</span>
-          <button type="button" aria-label={t("Remove {file}", { file: label })} title={t("Remove {file}", { file: label })}
+          {onRemove && <button type="button" aria-label={t("Remove {file}", { file: label })} title={t("Remove {file}", { file: label })}
             className="composer-chip-remove pointer-events-auto absolute right-0 top-0 bottom-0 flex items-center justify-center w-[1.5em] p-0 border-0 rounded-pill bg-transparent text-text-dim cursor-pointer touch-manipulation hover:text-text-strong [@media(pointer:coarse)]:w-[2.4em]"
             onPointerDown={(event) => event.preventDefault()}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => onRemove(chip)}><X aria-hidden="true" className="w-[0.9em] h-[0.9em]" /></button>
+            onClick={() => onRemove(chip)}><X aria-hidden="true" className="w-[0.9em] h-[0.9em]" /></button>}
         </span>
       </span>,
     );

@@ -1141,7 +1141,7 @@ export function Composer({
           onInput={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
           onChange={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
         />
-        {imageChips.length > 0 && <ComposerImageChips field={fieldText(text)} chips={imageChips} boxRef={textareaRef} onRemove={removeImageChip} />}
+        {imageChips.length > 0 && <ComposerImageChips field={fieldText(text)} chips={imageChips} boxRef={textareaRef} onRemove={viewOnly ? undefined : removeImageChip} />}
         <textarea
           ref={measurementRef}
           className={COMPOSER_MEASURE_CLS}

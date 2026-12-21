@@ -58,9 +58,11 @@ const IMAGE_CHIP_CLS = cn(
 
 /** The small picture in a chip: the image itself where it is known, else a bare square. */
 export function ImageChipThumb({ src }: { src?: string | undefined }) {
-  return src === undefined || src === ""
+  // a PC reached over a relay serves no file path to an <img>: it is fetched first, as the gallery's is
+  const url = useResourceUrlState(src || null).url;
+  return url === null
     ? <span aria-hidden="true" className="inline-block w-[1.2em] h-[1.2em] rounded-sm bg-border" />
-    : <img src={src} alt="" aria-hidden="true" draggable={false} className="inline-block w-[1.2em] h-[1.2em] rounded-sm object-cover" />;
+    : <img src={url} alt="" aria-hidden="true" draggable={false} className="inline-block w-[1.2em] h-[1.2em] rounded-sm object-cover" />;
 }
 
 /**
