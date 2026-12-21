@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { stubGlobals } from "./test-helpers.ts";
 
-import { clearMachineWaitingSends, currentWaitingSends, dismissWaitingSend, forgetMachineWaitingSends, forgetWaitingBaseline, forgetWaitingSends, expireWaitingSends, markUnanswered, observeWaitingClock, pruneWaitingSends, rememberWaitingSend, restingSince, settleWaitingSends, stampedBaseline, WAITING_SEND_MS, WAITING_STUCK_MS, waitingBaseline, waitingKey } from "./sentWaiting.ts";
+import { clearMachineWaitingSends, currentWaitingSends, dismissWaitingSend, forgetMachineWaitingSends, forgetWaitingBaseline, forgetWaitingSends, expireWaitingSends, linkRowToSend, markUnanswered, recordedRows, waitingSendPresent, waitingSendSettled, observeWaitingClock, pruneWaitingSends, rememberWaitingSend, restingSince, settleWaitingSends, stampedBaseline, WAITING_SEND_MS, WAITING_STUCK_MS, waitingBaseline, waitingKey } from "./sentWaiting.ts";
 import type { ConversationTurn } from "../../../../packages/protocol/protocol.ts";
 import type { Machine } from "../../../../packages/protocol/machines.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
@@ -743,5 +743,89 @@ describe("waiting sends", () => {
   it("records no baseline for a chat that has not read its transcript", () => {
     settleWaitingSends(key, [], 1_000, false);
     expect(waitingBaseline(key)).toBeNull();
+  });
+});
+
+describe("recordedRows", () => {
+  const row = (id: string, text: string, at: number) => ({ id, text, created_at: new Date(at).toISOString() });
+  const read = (turns: readonly ConversationTurn[]) => {
+    const key = waitingKey("local", `rows-${++probes}`);
+    settleWaitingSends(key, turns, 0);
+    return key;
+  };
+
+  it("names a Not confirmed row whose words the transcript shows after it", () => {
+    const key = read([assistant("earlier"), user("oh also add a fullscreen option", 5_000)]);
+    expect(recordedRows(key, [row("a", "oh also add a fullscreen option", 4_000)])).toEqual(["a"]);
+    forgetWaitingSends(key);
+  });
+
+  it("keeps a row whose words are not in the transcript, or are only older than it", () => {
+    const key = read([user("add a fullscreen option", 1_000)]);
+    expect(recordedRows(key, [row("a", "add a fullscreen option", 10_000)])).toEqual([]);
+    expect(recordedRows(key, [row("b", "something else", 500)])).toEqual([]);
+    forgetWaitingSends(key);
+  });
+
+  it("answers each turn to one row only", () => {
+    const key = read([user("again", 5_000)]);
+    expect(recordedRows(key, [row("a", "again", 4_000), row("b", "again", 4_500)])).toEqual(["a"]);
+    forgetWaitingSends(key);
+  });
+
+  it("dismisses the row of a send that settled on its own turn, and matches a row stamped at the click though its receipt was slow", () => {
+    const key = waitingKey("local", `own-${++probes}`);
+    const id = rememberWaitingSend(key, "fullscreen please", 1_000)!;
+    settleWaitingSends(key, [user("fullscreen please", 1_400)], 1_500);
+    expect(waitingSendPresent(key, id)).toBe(false);
+    expect(recordedRows(key, [row("r", "fullscreen please", 1_000)])).toEqual([]);
+    linkRowToSend("r", id);
+    expect(recordedRows(key, [row("r", "fullscreen please", 1_000)])).toEqual(["r"]);
+    forgetWaitingSends(key);
+  });
+
+  it("counts a send as proven only when the transcript settled it, not when a disconnect, a tap on X or a forget removed it", () => {
+    const settledKey = waitingKey("local", `proof-${++probes}`);
+    const settledId = rememberWaitingSend(settledKey, "hello there", 1_000)!;
+    settleWaitingSends(settledKey, [user("hello there", 1_400)], 1_500);
+    expect(waitingSendSettled(settledId)).toBe(true);
+    const goneKey = waitingKey("local", `gone-${++probes}`);
+    const goneId = rememberWaitingSend(goneKey, "hello there", 1_000)!;
+    forgetMachineWaitingSends("local");
+    expect(waitingSendPresent(goneKey, goneId)).toBe(false);
+    expect(waitingSendSettled(goneId)).toBe(false);
+    const tapped = rememberWaitingSend(goneKey, "again there", 1_000)!;
+    dismissWaitingSend(goneKey, tapped);
+    expect(waitingSendSettled(tapped)).toBe(false);
+    forgetWaitingSends(settledKey);
+  });
+
+  it("never lets a turn an earlier identical send settled on answer a later undelivered row", () => {
+    const key = waitingKey("local", `yes-${++probes}`);
+    rememberWaitingSend(key, "yes", 1_000);
+    settleWaitingSends(key, [user("yes", 1_500)], 1_600);
+    expect(currentWaitingSends(key)).toHaveLength(0);
+    expect(recordedRows(key, [row("second", "yes", 2_500)])).toEqual([]);
+    settleWaitingSends(key, [user("yes", 1_500), user("yes", 9_000)], 9_100);
+    expect(recordedRows(key, [row("second", "yes", 2_500)])).toEqual(["second"]);
+    forgetWaitingSends(key);
+  });
+
+  it("reads a row this page stamped on the PC's clock, and skips it with no PC clock known", () => {
+    const key = read([user("hello", 51_000)]);
+    const local = { ...row("l", "hello", 10_000), serverOwned: false };
+    expect(recordedRows(key, [local])).toEqual([]);
+    observeWaitingClock(key, new Date(50_000).toISOString(), 0, 10_000);
+    expect(recordedRows(key, [local])).toEqual(["l"]);
+    // stamped after the turn on the PC's clock: not its row
+    expect(recordedRows(key, [{ ...row("m", "hello", 30_000), serverOwned: false }])).toEqual([]);
+    forgetWaitingSends(key);
+  });
+
+  it("leaves the turn to a waiting send of the same words", () => {
+    const key = read([user("again", 5_000)]);
+    rememberWaitingSend(key, "again", 4_200);
+    expect(recordedRows(key, [row("a", "again", 4_000)])).toEqual([]);
+    forgetWaitingSends(key);
   });
 });

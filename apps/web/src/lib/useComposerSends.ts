@@ -1,5 +1,5 @@
 import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
-import { useCallback, useMemo, useRef, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { ApiError } from "@ovis/sdk/host";
 import { answerFromText, answerRefusal, needsConfirmation, type TypedAnswer } from "./promptAnswer.ts";
 import { composerDelivery, composerMessage, pendingActionUncertain, submitNote, submitNotTyped, submitRefusal, withheldRefusal, type DraftRefusal } from "./compose.ts";
@@ -7,7 +7,7 @@ import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import { pendingMessages, UNCONFIRMED_SEND } from "./pendingMessages.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
-import { dismissWaitingSend, rememberWaitingSend, restampWaitingSend, stampedBaseline, waitingBaseline, waitingKey } from "./sentWaiting.ts";
+import { dismissWaitingSend, linkRowToSend, recordedRows, rememberWaitingSend, restampWaitingSend, stampedBaseline, subscribeRecordedTurns, waitingBaseline, waitingKey, waitingSendSettled } from "./sentWaiting.ts";
 import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
 import type { AgentStatus, InteractivePrompt, PromptAnswer } from "../../../../packages/protocol/protocol.ts";
 import type { HerdrSocket, SubmitDelivery, SubmitResult, SubmitSelection } from "./ws.ts";
@@ -221,7 +221,15 @@ export function useComposerSends(deps: ComposerSendsDeps) {
           return submitRefusal(answer.code, answer.message, answer.draft, answer.box, agent);
         }
         if (selection && !selection.current()) { takeBack(); return true; }
-        if (answer.unconfirmed && pane !== null) pendingMessages.keepUnconfirmed(paneStorageId(machineId, pane), text);
+        if (answer.unconfirmed && pane !== null) {
+          // the transcript may already show it (its waiting send settled before this receipt came): then there is nothing to warn of.
+          // Otherwise the row is stamped with the click, not the receipt, and linked to its send so that send's turn can dismiss it
+          const proven = askedId !== null && waitingSendSettled(askedId);
+          if (!proven) {
+            const row = pendingMessages.keepUnconfirmed(paneStorageId(machineId, pane), text, sentAt);
+            if (askedId !== null) linkRowToSend(row, askedId);
+          }
+        }
         // A queued follow-up was typed now only when its receipt says so: an ok with no `pending` also
         // answers a replayed id, or a row sent or discarded since
         const typedNow = answer.pending === undefined && !answer.unconfirmed && !answer.replayed && (delivery === "immediate" || answer.typedNow === true);
@@ -368,6 +376,26 @@ export function useComposerSends(deps: ComposerSendsDeps) {
   }, [agent, claudeTarget, openCodeTarget, answering, dropSecondEscape, ended, heldByOpenQueue, machineId, paneId, queueOwner, submitComposerMessage, submitRetention, noteSent, stillOpenNote]);
 
   sendNowRef.current = (id) => actOnPending(id, "steer");
+
+  // A row left "Not confirmed" whose words the transcript now shows as a turn written after it was delivered: it goes
+  // (the PC's own record of it is dismissed), so the message is not shown twice with a warning on its copy
+  const recordedRef = useRef(actOnPending);
+  recordedRef.current = actOnPending;
+  useEffect(() => {
+    if (queueOwner === null || paneId === null) return;
+    const key = waitingKey(machineId, paneId);
+    // each row is tried once per transcript read: a discard that failed is not asked again until the transcript changes
+    const tried = new Set<string>();
+    const check = (read: string, fresh = false): void => {
+      if (read !== key) return;
+      if (fresh) tried.clear();
+      const rows = pendingMessages.read(queueOwner).filter((row) => row.state === "uncertain" && !tried.has(row.id) && !pendingMessages.isBusy(queueOwner, row.id));
+      for (const id of recordedRows(key, rows)) { tried.add(id); void recordedRef.current(id, "discard"); }
+    };
+    check(key, true);
+    const stopTurns = subscribeRecordedTurns((read) => check(read, true)), stopRows = pendingMessages.subscribe(() => check(key));
+    return () => { stopTurns(); stopRows(); };
+  }, [machineId, paneId, queueOwner]);
 
   return { composerSend, actOnPending, waitingAnswer };
 }

@@ -566,10 +566,10 @@ export class PendingMessageStore {
    * Keeps a message an older bridge took with no receipt as a row not confirmed: it may or may not
    * have reached the pane, so its text stays to copy or discard and is never sent again from here.
    */
-  keepUnconfirmed(owner: string, text: string): void {
+  keepUnconfirmed(owner: string, text: string, createdAt: number = Date.now()): string {
     const id = `unconfirmed:${[...crypto.getRandomValues(new Uint32Array(2))].map((part) => part.toString(36)).join("-")}`;
     this.refresh(owner);
-    this.write(owner, [...this.read(owner), { id, request_id: 0, text, created_at: new Date().toISOString(), state: "uncertain", error: UNCONFIRMED_SEND, serverOwned: false }]);
+    this.write(owner, [...this.read(owner), { id, request_id: 0, text, created_at: new Date(createdAt).toISOString(), state: "uncertain", error: UNCONFIRMED_SEND, serverOwned: false }]);
     // a PC whose pane state is not stored (a bridge that names no herdr, storage that refused its
     // record, a tab behind another), or storage that refused the row, keeps it in this page alone,
     // and the message box is already empty: a copy in Recover unsent text outlives a reload, until a
@@ -577,9 +577,10 @@ export class PendingMessageStore {
     // offered for a pane the user picks, never put back under this pane ID, which a later herdr may
     // reuse (#2172). The row's own record: discarding the row takes no other tab's copy of the same words
     const pane = paneStateKey(PREFIX + owner);
-    if (pane === null || this.lifetimes.stored(pane.machineId) && !this.unsaved.has(owner)) return;
+    if (pane === null || this.lifetimes.stored(pane.machineId) && !this.unsaved.has(owner)) return id;
     const kept = this.lifetimes.keep(pane.machineId, pane.paneId, "pending", text, true, false, id);
     if (kept !== null) this.recovery.set(`${owner}\0${id}`, kept);
+    return id;
   }
   /** Hide only an uncertain display copy. Its exact ID cannot reappear or become a retry. */
   dismissCopy(owner: string, id: string): boolean {

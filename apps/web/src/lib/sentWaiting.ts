@@ -344,6 +344,8 @@ export function settleWaitingSends(key: string, turns: readonly Turn[], now = Da
   const page = indexTurns(turns, candidates, immutablePage?.current);
   if (immutablePage) immutablePage.current = page;
   if (loaded) {
+    userTurns.set(key, { turns: turns.filter((turn) => turn.role === "user"), keys: userKeys(turns), source });
+    queueMicrotask(() => { for (const listener of recordedListeners) listener(key); });
     const { keys, latest } = page;
     const before = shown.get(key);
     const same = before !== undefined && before.latest === latest &&
@@ -362,6 +364,9 @@ export function settleWaitingSends(key: string, turns: readonly Turn[], now = Da
     const match = candidates.find((candidate) => !pane.claimed.has(candidate.key) && turnMatches(send, candidate.turn, candidate.key, candidate.answeredAt, candidate.last, words));
     if (!match) continue;
     pane.claimed.add(match.key);
+    claimOwner.set(`${key}\0${match.key}`, send.id);
+    settledIds.add(send.id);
+    if (settledIds.size > 512) settledIds.delete(settledIds.keys().next().value!);
     settled.add(send);
     if (send.unanswered !== true) (matched ??= new Map()).set(send, match.turn);
   }
@@ -372,6 +377,82 @@ export function settleWaitingSends(key: string, turns: readonly Turn[], now = Da
   return matched;
 }
 
+/** Which send settled on which turn (`pane\0turn key`), and which waiting send a Not confirmed row was made for. */
+const claimOwner = new Map<string, number>();
+const rowLinks = new Map<string, number>();
+/** Ids of sends the transcript proved (settled on a turn): gone for any other reason proves nothing. */
+const settledIds = new Set<number>();
+export const waitingSendSettled = (id: number): boolean => settledIds.has(id);
+export function linkRowToSend(rowId: string, sendId: number): void {
+  rowLinks.set(rowId, sendId);
+  if (rowLinks.size > 256) rowLinks.delete(rowLinks.keys().next().value!);
+}
+/** Whether a send is still waiting (not settled on a turn, not taken back). */
+export const waitingSendPresent = (key: string, id: number): boolean => (waiting.get(key)?.sends ?? empty).some((send) => send.id === id);
+const userTurns = new Map<string, { turns: readonly Turn[]; keys: readonly string[]; source: ConversationResponse["source"] | undefined }>();
+
+/** The identity of each user turn as `indexTurns` keys it, in order. */
+function userKeys(turns: readonly Turn[]): string[] {
+  const occurrences = new Map<string, number>();
+  return turns.filter((turn) => turn.role === "user").map((turn) => {
+    const identity = JSON.stringify([turn.ts, turn.parts]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    return `${identity}:${occurrence}`;
+  });
+}
+const recordedListeners = new Set<(key: string) => void>();
+
+/** Told, per pane, each time a loaded read of its transcript is taken in. */
+export function subscribeRecordedTurns(listener: (key: string) => void): () => void {
+  recordedListeners.add(listener);
+  return () => { recordedListeners.delete(listener); };
+}
+
+/** How much earlier than a row's stamp a transcript may time its turn: the two stamps are one PC's clock, a coarse transcript rounds to seconds. */
+const ROW_SLACK_MS = 2_000;
+
+/**
+ * The rows the pane's transcript already shows as user turns. A row left "not confirmed" (the PC could not prove the
+ * agent took it: a lost receipt, a steer that never answered) is nothing to check once its words stand as a turn
+ * written after it: showing it too is the same message twice. Each turn answers one row, and not a waiting send
+ * (which settles on its own) of the same words; a row with no match stays for the person to check.
+ */
+export function recordedRows(key: string, rows: readonly { id: string; text: string; created_at: string; serverOwned?: boolean }[]): string[] {
+  const read = userTurns.get(key);
+  if (read === undefined || rows.length === 0) return [];
+  const words = read.source === "pi-transcript" ? piSaid : read.source === "agy-transcript" ? agySaid : said;
+  const claimed = waiting.get(key)?.claimed;
+  // a turn an earlier send settled on is that send's, whatever its words: it never answers a row
+  const turns = read.turns.map((turn, index) => ({ at: turnTime(turn), said: turnSaid(turn.parts, words), owner: claimed?.has(read.keys[index]!) ? claimOwner.get(`${key}\0${read.keys[index]!}`) ?? -1 : null }))
+    .filter((turn) => Number.isFinite(turn.at));
+  const sends = waiting.get(key)?.sends ?? empty;
+  const clock = clocks.get(key);
+  const stamped = (row: { created_at: string; serverOwned?: boolean }): number => {
+    const at = Date.parse(row.created_at);
+    // a row this page stamped (not the PC) carries this browser's clock: the PC's reading of it is that clock plus their gap
+    if (row.serverOwned !== false) return at;
+    return clock === undefined ? Number.NaN : at + (clock.pcTime - clock.receivedWall);
+  };
+  const found: string[] = [];
+  for (const row of [...rows].sort((a, b) => stamped(a) - stamped(b))) {
+    const created = stamped(row), text = words(composerMessage(row.text));
+    if (!Number.isFinite(created) || text === "") continue;
+    // a turn another send settled on is never this row's; the send the row was made for may have settled on it
+    const link = rowLinks.get(row.id);
+    const free = turns.filter((turn) => turn.owner === null || (link !== undefined && turn.owner === link));
+    const index = free.findIndex((turn) => turn.said === text && turn.at >= created - ROW_SLACK_MS);
+    if (index < 0) continue;
+    // a waiting send of the same words that is still unsettled owns the first such turn
+    const owed = sends.filter((send) => send.unanswered !== true && words(send.text) === text && send.at >= created - ROW_SLACK_MS).length;
+    const matching = free.filter((turn) => turn.said === text && turn.at >= created - ROW_SLACK_MS).length;
+    if (matching <= owed) continue;
+    turns.splice(turns.indexOf(free[index]!), 1);
+    found.push(row.id);
+  }
+  return found;
+}
+
 export function forgetWaitingSends(key: string): void {
   const held = restoredSends.delete(key);
   if (!releasePane(key) && !held) return;
@@ -380,6 +461,8 @@ export function forgetWaitingSends(key: string): void {
 }
 
 function releasePane(key: string): boolean {
+  userTurns.delete(key);
+  for (const owned of [...claimOwner.keys()]) if (owned.startsWith(`${key}\0`)) claimOwner.delete(owned);
   shown.delete(key);
   clocks.delete(key);
   rests.delete(key);
