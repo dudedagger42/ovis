@@ -703,8 +703,9 @@ export async function attachClientJob(
  * The session a pane's one Claude process names in its own PID record, which Claude rewrites when
  * /clear or /resume switches it to another session in the same process, or, for a `claude attach`
  * client, the session of the job it opened (claudeAttachSession); null when the pane has no single
- * Claude process or neither can be trusted (claudeProcessSession). With `strict`, null says there is
- * verifiably no record: a lookup that could not tell throws.
+ * Claude process or neither can be trusted (claudeProcessSession). With `strict`, a record or store that
+ * cannot be opened and an attach client throw instead. A strict null still does not prove there is no
+ * record: a torn or oversized one, or a failed Windows process table read, returns null too.
  */
 export async function claudeForegroundSession(
   processes: readonly { pid: number; name?: string | null; argv0?: string | null; argv?: readonly string[] | null }[],

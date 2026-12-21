@@ -89,7 +89,7 @@ export function claudePendingTarget(paneId: string) {
   const confirm = async (dialog?: () => Promise<boolean>): Promise<boolean> => {
     const only = async (): Promise<number | null> => {
       const front = await claudeProcesses(paneId).catch(() => []);
-      // strict: a record that cannot be read is no proof that Claude has named no session
+      // strict: a record that cannot be opened is no proof that Claude has named no session
       if (front.length !== 1 || await claudeForegroundSession(front, undefined, undefined, true).catch(() => "unknown") !== null) return null;
       return front[0]!.pid;
     };
