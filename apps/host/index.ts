@@ -28,6 +28,7 @@ import { readOmpHeldFilesSetting } from "./agents/omp/omp.ts";
 import { readAgentAliases, useApprovalHub } from "./panes/agent-launch.ts";
 import { ApprovalHub } from "./approvals/hub.ts";
 import { useTerminalCommandDeps } from "./pane-models/type-command.ts";
+import { codexInputEmpty } from "./core/composer.ts";
 import { endLeftoverAcpKeepers } from "./services/acp-leftovers.ts";
 
 import { driverApprovals } from "./agents/agent-driver.ts";
@@ -861,7 +862,8 @@ export function createServer(
     useTerminalCommandDeps({
       heldApprovals: (pane) => approvals.held(pane),
       freeInput: (pane, kind, sent, deadline, mayType) => core.freeAgentInput(pane, kind, sent, deadline, mayType),
-      inputEmpty: (pane, kind) => core.inputEmpty(pane, kind),
+      // typing /model into Codex rests on the strict read of its box; a runtime move (core.inputEmpty) keeps answering null for Codex
+      inputEmpty: (pane, kind) => kind === "codex" ? codexInputEmpty(pane) : core.inputEmpty(pane, kind),
     });
     // keepers an older Ovis started for agent-called agents outlive it in their terminals: end them once
     void endLeftoverAcpKeepers(stateDir).catch((error: unknown) => console.warn(`acp: an older Ovis's keepers were not ended: ${error instanceof Error ? error.message : String(error)}`));

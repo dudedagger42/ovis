@@ -305,6 +305,15 @@ export async function freeAgentInput(paneId: string, agent: string | null, ident
   if (codexScreens === "queue") throw new InputDraftError(null, identity, null, AGENT_INPUT_DRAFT_MESSAGE);
 }
 
+/**
+ * Whether Codex's input box is read as empty, strictly (the `queue` check of freeAgentInput): a box this read cannot make
+ * out, a viewport scrolled into history, a list of Codex's own, all answer false. Typing a line of Ovis's own (`/model`)
+ * rests on it; a runtime move's does not (server-core.ts inputEmpty).
+ */
+export async function codexInputEmpty(paneId: string): Promise<boolean> {
+  try { await freeAgentInput(paneId, "codex", undefined, "queue"); return true; } catch { return false; }
+}
+
 const AGENT_BOX_READS = 3;
 
 /**

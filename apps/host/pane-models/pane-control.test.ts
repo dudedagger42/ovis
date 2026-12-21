@@ -21,6 +21,7 @@ import { PI_BRIDGE_MODEL_VERSION } from "../../../packages/protocol/pi-ask-bridg
 import { handlePaneModelRequest } from "../panes/pane-model.ts";
 import { inputLedger } from "../terminal/input-ledger.ts";
 import { typingLeases } from "../terminal/typing-lease.ts";
+import { codexInputEmpty } from "../core/composer.ts";
 import { paneControl, type PaneLane, terminalModelReason } from "./pane-control.ts";
 
 const restores: (() => void)[] = [];
@@ -737,22 +738,27 @@ describe("a Codex no server of Ovis's serves (Windows): its /model typed, answer
   ]);
   const NAMES = ["GPT-6.3-Astra", "GPT-6.2-Sol", "GPT-6-Luna"];
   const LEVELS = ["Low", "Medium", "High", "Extra high"];
-  type Codex = { view: "composer" | "models" | "levels"; cursor: number; model: number; effort: number; opening: number; keys: string[]; typed: string[]; saved: boolean; takes: boolean; draft: boolean; window: number };
+  type Codex = { view: "composer" | "models" | "levels"; cursor: number; model: number; effort: number; opening: number; keys: string[]; typed: string[]; saved: boolean; takes: boolean; draft: boolean; window: number;
+    /** the text in the composer box, and whether `/model` opens the list */
+    box: string; opens: boolean;
+    /** the footer of the model list, and the read of a levels screen at which the cursor drifts one row down (0: never) */
+    modelFooter: string; drift: number; levelReads: number };
 
   /** Codex 0.179's screens, as recorded: the composer, `/model`'s window of models (it scrolls past `window` rows), and a model's levels. */
   function screenOf(codex: Codex): string {
-    if (codex.view === "composer") return ["› Ask Codex to do anything", "", `  ${NAMES[codex.model]} ${["low", "medium", "high", "xhigh"][codex.effort]} · B:\\work`, "  ← for agents · ? for shortcuts"].join("\n");
+    if (codex.view === "composer") return [`› ${codex.box || "Ask Codex to do anything"}`, "", `  ${NAMES[codex.model]} ${["low", "medium", "high", "xhigh"][codex.effort]} · B:\\work`, "  ← for agents · ? for shortcuts"].join("\n");
     if (codex.view === "models") {
       const from = Math.max(0, Math.min(codex.cursor - codex.window + 1, NAMES.length - codex.window));
       const rows = NAMES.slice(from, from + codex.window).map((name, at) => `${from + at === codex.cursor ? "›" : " "} ${from + at + 1}. ${name}${from + at === codex.model ? " (current)" : ""}  A model.`);
-      return ["  Select Model and Effort", "", ...rows, ...from + codex.window < NAMES.length ? ["↓"] : [], "", "  enter select · esc back"].join("\n");
+      return ["  Select Model and Effort", "", ...rows, ...from + codex.window < NAMES.length ? ["↓"] : [], "", `  ${codex.modelFooter}`].join("\n");
     }
+    if (codex.drift > 0 && ++codex.levelReads === codex.drift) codex.cursor += 1;
     const rows = [...LEVELS, "More reasoning…"].map((name, at) => `${at === codex.cursor ? "›" : " "} ${at + 1}. ${name}${at === 0 ? " (default)" : ""}${codex.opening === codex.model && at === codex.effort ? " (current)" : ""}  A level.`);
     const footer = codex.opening === codex.model && codex.cursor === codex.effort ? "enter session · esc back" : "enter default · s session · esc back";
     return [`  Select Reasoning Level for ${NAMES[codex.opening]}`, "", ...rows, "", `  ${footer}`].join("\n");
   }
 
-  function codexTerminal(codex: Codex = { view: "composer", cursor: 0, model: 0, effort: 0, opening: 0, keys: [], typed: [], saved: false, takes: true, draft: false, window: 2 }) {
+  function codexTerminal(codex: Codex = { view: "composer", cursor: 0, model: 0, effort: 0, opening: 0, keys: [], typed: [], saved: false, takes: true, draft: false, window: 2, box: "", opens: true, modelFooter: "enter select · esc back", drift: 0, levelReads: 0 }) {
     useTerminalCommandDeps({
       heldApprovals: () => [], freeInput: async () => { if (codex.draft) throw Object.assign(new Error("draft"), { code: "input_draft" }); }, inputEmpty: async () => true,
     });
@@ -763,7 +769,10 @@ describe("a Codex no server of Ovis's serves (Windows): its /model typed, answer
         if (method === "terminal.send") {
           beforeWrite?.();
           codex.typed.push(params.text);
-          if (params.text === "/model") Object.assign(codex, { view: "models", cursor: codex.model });
+          if (params.text === "/model") {
+            if (codex.opens) Object.assign(codex, { view: "models", cursor: codex.model });
+            else codex.box = codex.box || params.text;
+          }
           return {};
         }
         throw new Error(method);
@@ -776,7 +785,8 @@ describe("a Codex no server of Ovis's serves (Windows): its /model typed, answer
     spy(herdr, "paneSendKeys", (async (_pane: string, keys: string[]) => {
       for (const key of keys) {
         codex.keys.push(key);
-        if (key === "esc") codex.view = codex.view === "levels" ? "models" : "composer";
+        if (key === "backspace") codex.box = codex.box.slice(0, -1);
+        else if (key === "esc") codex.view = codex.view === "levels" ? "models" : "composer";
         else if (key === "down" || key === "up") codex.cursor = Math.max(0, Math.min(codex.cursor + (key === "down" ? 1 : -1), codex.view === "models" ? NAMES.length - 1 : LEVELS.length));
         else if (key === "enter" && codex.view === "models") Object.assign(codex, { view: "levels", opening: codex.cursor, cursor: codex.cursor === codex.model ? codex.effort : 0 });
         else if (key === "enter" && codex.view === "levels") {
@@ -849,6 +859,70 @@ describe("a Codex no server of Ovis's serves (Windows): its /model typed, answer
     expect(codex.saved).toBe(false);
   }, 20_000);
 
+  it("never presses Enter on a models list whose footer saves a default, nor on a model with no levels to open, and closes the list", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "codex" } });
+    const codex = codexTerminal();
+    codex.modelFooter = "enter default · s session · esc back";
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect(await json(await route(paneId, { binding, model: "gpt-6.2-sol" }))).toMatchObject({ status: 409, body: { error: { code: "model_change_failed" } } });
+    expect(codex.keys).not.toContain("enter");
+    expect([codex.view, codex.saved]).toEqual(["composer", false]);
+    // a model that lists one level has nothing to open
+    codex.modelFooter = "enter select · esc back";
+    const luna = CATALOG.get("gpt-6-luna")!;
+    const levels = luna.levels;
+    (luna as { levels: readonly string[] }).levels = ["low"];
+    restores.push(() => { (luna as { levels: readonly string[] }).levels = levels; });
+    codex.keys.length = 0;
+    expect((await route(paneId, { binding, model: "gpt-6-luna" }))!.status).toBe(409);
+    expect(codex.keys).not.toContain("enter");
+    expect([codex.view, codex.saved, codex.model]).toEqual(["composer", false, 0]);
+  });
+
+  it("presses nothing on a level the cursor drifted from, and closes the list", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "codex" } });
+    const codex = codexTerminal();
+    const binding = (await json(await route(paneId))).body["binding"];
+    // levels screens read: the list, the walk's first look, its look at the row, then the look right before the key
+    codex.drift = 4;
+    expect((await route(paneId, { binding, effort: "xhigh" }))!.status).toBe(409);
+    expect(codex.keys).not.toContain("s");
+    expect([codex.view, codex.saved, codex.effort]).toEqual(["composer", false, 0]);
+  });
+
+  it("walks up to a model above the window of the list, once the way down ended", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "codex" } });
+    const codex = codexTerminal();
+    codex.model = 2;
+    const binding = (await json(await route(paneId))).body["binding"];
+    expect((await route(paneId, { binding, model: "gpt-6.3-astra" }))!.status).toBe(200);
+    expect(codex.model).toBe(0);
+    expect(codex.keys.slice(0, 2)).toEqual(["down", "up"]);
+    expect(codex.saved).toBe(false);
+  });
+
+  it("clears the `/model` it typed where Codex did not open its list, and leaves any other text, saying so", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: { agent: "codex" } });
+    const codex = codexTerminal();
+    codex.opens = false;
+    const binding = (await json(await route(paneId))).body["binding"];
+    const cleared = await json(await route(paneId, { binding, model: "gpt-6.2-sol" }));
+    expect(cleared).toMatchObject({ status: 409, body: { error: { code: "model_change_failed" } } });
+    expect(JSON.stringify(cleared.body)).not.toContain("left there");
+    expect(codex.box).toBe("");
+    // a box that holds more than `/model` is a person's: it stays, and the error says so
+    codex.box = "/model please";
+    codex.typed.length = 0;
+    const left = await json(await route(paneId, { binding, model: "gpt-6.2-sol" }));
+    expect(left.status).toBe(409);
+    expect(JSON.stringify(left.body)).toContain("left there");
+    expect(codex.box).toBe("/model please");
+  }, 30_000);
+
   it("types nothing where a person's draft is in Codex's box, and leaves a pane whose Codex ovis cannot type into to its terminal", async () => {
     const paneId = freshPane();
     panes({ [paneId]: { agent: "codex" } });
@@ -882,5 +956,27 @@ describe("Codex's model list (codex-model.ts)", () => {
     expect(["Low", "Extra high", "More reasoning…"].map(codexModel.codexRowLevel)).toEqual(["low", "xhigh", null]);
     expect(codexModel.codexStatusLine("› hi\n\n  GPT-6.1 Terra high · b\n  ← for agents · ? for shortcuts")).toEqual({ model: "gpt-6.1-terra", effort: "high" });
     expect(codexModel.codexStatusLine(models)).toBeNull();
+  });
+});
+
+describe("Codex's strict input box read, which typing /model rests on (composer.ts codexInputEmpty)", () => {
+  const live = (box: string) => `› ${box}\n  ? for shortcuts`;
+  const reads = (colors: string, text: string) => spy(herdr, "paneRead", (async (options: { format?: string }) => ({ text: options.format === "ansi" ? colors : text })) as unknown as typeof herdr.paneRead);
+
+  it("counts an empty box as empty only where its dim placeholder shows on the live screen", async () => {
+    reads("› \x1b[2mAsk Codex to do anything\x1b[0m\n  ? for shortcuts", live("Ask Codex to do anything"));
+    expect(await codexInputEmpty("w9:strict")).toBe(true);
+  });
+
+  it("answers false for a draft, a read without colour, a viewport that is not the live screen, and a list of Codex's own", async () => {
+    reads("› hello\n  ? for shortcuts", live("hello"));
+    expect(await codexInputEmpty("w9:strict")).toBe(false);
+    reads("› Ask Codex to do anything\n  ? for shortcuts", live("Ask Codex to do anything"));
+    expect(await codexInputEmpty("w9:strict")).toBe(false);
+    reads("› \x1b[2mAsk Codex to do anything\x1b[0m\n  ? for shortcuts", live("something else entirely"));
+    expect(await codexInputEmpty("w9:strict")).toBe(false);
+    const list = "  Select Model and Effort\n\n› 1. GPT-6.3-Astra (current)  Our most capable.\n  2. GPT-6.2-Sol  Fast.\n\n  enter select · esc back";
+    reads(list, list);
+    expect(await codexInputEmpty("w9:strict")).toBe(false);
   });
 });

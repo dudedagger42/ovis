@@ -226,12 +226,6 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
           return promptBoxHintOnly(screen, ansi, ">");
         } catch { return false; }
       }
-      // Codex's own lists hold its input (codexOwnScreenOpen); a draft typed in its box is refused by freeAgentInput
-      if (agent === "codex") {
-        // the strict check: only a box read as empty ("ready" on a screen matching the live one) counts as empty, so neither
-        // /model nor a runtime move's /quit can join a person's draft, even with the viewport scrolled into history
-        try { await freeAgentInput(paneId, "codex", undefined, "queue"); return true; } catch { return false; }
-      }
       if (agent !== "claude") return null;
       try { return claudeInputEmpty(...await claudeBoxReads(paneId)); } catch { return false; }
     },

@@ -127,6 +127,16 @@ export function codexStatusLine(screen: string, known: readonly { id: string; la
   return null;
 }
 
+/** The text in Codex's composer (its last `›` row), "" for the placeholder's own words or an empty row; null where no composer shows. */
+export function codexBoxText(screen: string): string | null {
+  const lines = screen.split("\n");
+  for (let at = lines.length - 1; at >= 0; at -= 1) {
+    const row = /^\s*[›»](?:\s+(.*?))?\s*$/u.exec(lines[at]!);
+    if (row) return row[1] === undefined || row[1] === "Ask Codex to do anything" ? "" : row[1];
+  }
+  return null;
+}
+
 const CONFIRM_MS = 8_000;
 const POLL_MS = 250;
 const MOVES = 24;
@@ -150,7 +160,7 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
   const fail = (message: string): never => { throw new ModelChangeFailed(message); };
 
   /** the list on screen once it is the `kind` wanted, within `ms` */
-  const listShown = async (kind: CodexList["kind"], ms = 5_000): Promise<CodexList> => {
+  const listShown = async (kind: CodexList["kind"], ms = sources.confirmMs ?? 5_000): Promise<CodexList> => {
     const deadline = Date.now() + ms;
     for (;;) {
       const list = codexListScreen(await sources.screen());
@@ -163,6 +173,9 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
   /** moves the cursor to the row `wanted` names, scrolling a list longer than its window, and returns the list with the cursor there */
   const moveTo = async (kind: CodexList["kind"], wanted: (row: CodexRow) => boolean, what: string): Promise<CodexList> => {
     let list = await listShown(kind);
+    // a row out of the window is looked for downward first; a pass that moves the cursor no further has reached the end, and the way back is up
+    let direction: "down" | "up" = "down";
+    let seen: number | null = null;
     for (let moves = 0; moves < MOVES; moves += 1) {
       const target = list.rows.find(wanted);
       const cursor = list.rows.find((row) => row.cursor)!;
@@ -171,8 +184,10 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
         const by = target.number - cursor.number;
         await sources.press(Array<string>(Math.abs(by)).fill(by > 0 ? "down" : "up"));
       } else {
-        // the row is under the window: step past its last row, and look again
-        await sources.press(Array<string>(Math.max(1, list.rows.at(-1)!.number - cursor.number + 1)).fill("down"));
+        if (direction === "down" && seen === cursor.number) direction = "up";
+        seen = cursor.number;
+        const steps = direction === "down" ? list.rows.at(-1)!.number - cursor.number + 1 : cursor.number - list.rows[0]!.number + 1;
+        await sources.press(Array<string>(Math.max(1, steps)).fill(direction));
       }
       await sleep(POLL_MS);
       list = await listShown(kind);
@@ -186,6 +201,23 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
       await sources.press(["esc"]).catch(() => undefined);
       await sleep(POLL_MS);
     }
+  };
+
+  /**
+   * Codex did not open its list: the `/model` typed for it may still stand in its box. Only a box that reads exactly
+   * `/model` is cleared (its six characters, no more); text a person added is theirs, and the error says where it stays.
+   */
+  const leftBehind = async (error: unknown): Promise<unknown> => {
+    try {
+      const box = codexBoxText(await sources.screen());
+      if (box === "/model") {
+        await sources.press(Array<string>("/model".length).fill("backspace"));
+        await sleep(POLL_MS);
+        if (codexBoxText(await sources.screen()) === "") return error;
+      } else if (box === null || !box.includes("/model")) return error;
+    } catch { /* the pane cannot be read or pressed: it is left as it is */ }
+    const message = error instanceof Error ? error.message : "Codex did not take the change";
+    return new ModelChangeFailed(`${message}. /model was typed into Codex's input box and is left there: clear it in its terminal`);
   };
 
   return {
@@ -208,9 +240,16 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
         };
         return fail(words[refused.code] ?? refused.message);
       }
+      let opened = false;
       try {
+        await listShown("models");
+        opened = true;
         // the model: an effort change opens the model in force again, for its levels
-        await moveTo("models", (row) => row.label.toLowerCase() === choice.choice.label.toLowerCase(), choice.choice.label);
+        const at = await moveTo("models", (row) => row.label.toLowerCase() === choice.choice.label.toLowerCase(), choice.choice.label);
+        // Enter is pressed only on a footer that opens a row, and only where the model has levels to open: under any other
+        // footer (`enter default`) it would save the row as the default of every new session
+        if (at.applies !== "open") fail("Codex's model list does not open a model with Enter: pick it in its terminal");
+        if (choice.levels.length < 2) fail("Codex has no levels to pick for this model: pick it in its terminal");
         await sources.press(["enter"]);
         const levels = await listShown("levels");
         if (levels.model !== null && levels.model.toLowerCase() !== choice.choice.label.toLowerCase()) fail("Codex opened the levels of another model");
@@ -221,6 +260,8 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
         if (row === undefined) fail("Codex does not list that level for this model");
         await moveTo("levels", (one) => one.number === row!.number, row!.label);
         const picked = await listShown("levels");
+        // the key goes to the row asked for, which the cursor is on right now
+        if (picked.rows.find((one) => one.cursor)?.number !== row!.number) fail("Codex's cursor is not on the level asked for: pick it in its terminal");
         if (picked.applies !== "s" && picked.applies !== "enter") fail("Codex's level list does not apply a pick to this session only: pick it in its terminal");
         await sources.press([picked.applies === "s" ? "s" : "enter"]);
         const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);
@@ -232,7 +273,7 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
         }
       } catch (error) {
         await close();
-        throw error;
+        throw opened ? error : await leftBehind(error);
       }
     },
   };
