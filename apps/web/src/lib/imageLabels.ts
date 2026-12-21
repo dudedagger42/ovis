@@ -2,7 +2,8 @@ import { imageMentions } from "./chatImages.ts";
 import { followMention, mentionWhole, type PlacedMention, type TextEdit } from "./compose.ts";
 
 /** Never localized: it is the box's own text, which goes out as the image's path. */
-export const imageLabel = (n: number): string => `[Image #${n}]`;
+/** Its space cannot wrap, so a label is never cut across two lines (the chip drawn over it, ComposerImageChips.tsx, would break); the draft and the send hold the path, never this text. */
+export const imageLabel = (n: number): string => `[Image\u00a0#${n}]`;
 
 /** An upload's file name (apps/host/services/files/paste.ts: `<name>-<YYYYMMDD>-<HHMMSS>-<8 hex>.<ext>`): another image path stays the user's text. */
 const UPLOAD = /[\\/][^\s\\/]*-\d{8}-\d{6}-[0-9a-f]{8}\.(?:png|jpe?g|gif|webp)$/i;
@@ -69,6 +70,8 @@ export class ImageLabels {
    */
   private readonly history: { box: string; labels: readonly Label[] }[] = [];
   private now = -1;
+  /** counted up as the labels change, so what is drawn from them (the composer's chips) redraws when they change with no change of text */
+  revision = 0;
   /** the box text an image's label was just put in, which the box writes next */
   private placed: { box: string; labels: readonly Label[] } | null = null;
 
@@ -130,6 +133,7 @@ export class ImageLabels {
 
   /** Its label, typed again or brought back by an undo, is text from now on. */
   forget(path: string): void {
+    this.revision++;
     this.numbers.delete(path);
     const kept = (labels: readonly Label[]) => labels.filter((label) => label.path !== path);
     for (const [box, labels] of this.shown) this.shown.set(box, kept(labels));
@@ -196,6 +200,7 @@ export class ImageLabels {
   }
 
   private remember(box: string, labels: readonly Label[]): void {
+    this.revision++;
     this.shown.delete(box);
     this.shown.set(box, labels);
     if (this.shown.size > KEPT) this.shown.delete(this.shown.keys().next().value!);

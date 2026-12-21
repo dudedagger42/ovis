@@ -998,16 +998,24 @@ export function Composer({
     metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
   // each `[Image #n]` label of the box, drawn over as a thumbnail chip with an x (ComposerImageChips.tsx)
+  const labelsRevision = images.current.labels.revision;
   const imageChips = useMemo(() => images.current.labels.chips(text).map((chip) => {
     const path = chip.path;
     return { start: fieldOffset(text, chip.start), end: fieldOffset(text, chip.end), n: chip.n, src: uploadedImageUrl(machineId, paneId, path) ?? host.files.fileUrl(path, paneId, machineId) };
-  }), [text, machineId, paneId]);
+  }), [text, machineId, paneId, labelsRevision]);
   /** the chip's x: its label goes from the box, and one space beside it, and with it the image from the draft and the send */
   const removeImageChip = useCallback((chip: { start: number; end: number }) => {
     const field = fieldText(textRef.current);
     let { start, end } = chip;
     if (field[end] === " ") end++;
     else if (start > 0 && field[start - 1] === " ") start--;
+    const box = textareaRef.current;
+    // a delete of the browser's own, so its undo (Ctrl+Z, a phone's undo) brings the label back, and with it the image (syncTextarea, ImageLabels history)
+    if (box !== null && box.value === field) {
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(start, end);
+      if (document.execCommand?.("delete") === true && box.value !== field) return;
+    }
     setTextAndCaret(field.slice(0, start) + field.slice(end), start);
     textareaRef.current?.focus({ preventScroll: true });
   }, [setTextAndCaret]);

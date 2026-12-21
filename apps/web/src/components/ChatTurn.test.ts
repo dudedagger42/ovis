@@ -666,7 +666,7 @@ describe("a user message's images", () => {
         children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }) }) }));
       const code = page.container.querySelector("pre")!;
       expect(code.querySelector(".markdown-image-chip")?.getAttribute("aria-label")).toBe("[Image #1]");
-      expect(code.querySelector(".markdown-image-chip")?.textContent).toBe("#1");
+      expect(code.querySelector(".markdown-image-chip")?.textContent).toBe("[Image #1]#1");
       await act(async () => { code.querySelector<HTMLButtonElement>(".markdown-file")!.click(); });
       expect(files).toEqual(["/work/src/app.ts"]);
     });

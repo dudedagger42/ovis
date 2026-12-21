@@ -70,7 +70,8 @@ export function ImageChipThumb({ src }: { src?: string | undefined }) {
 export function ImageChip({ mention, src, onOpen }: { mention: ImageMention; src?: string | undefined; onOpen?: ((mention: ImageMention) => void) | undefined }) {
   const t = useT();
   const label = t("[Image #{n}]", { n: mention.n });
-  const inner = <><ImageChipThumb src={src} /><span aria-hidden="true">#{mention.n}</span></>;
+  // the marker the agent reads is in the chip as hidden text, so copying the message gives it back; the number shown is only for the eye
+  const inner = <><span className="visually-hidden">{label}</span><ImageChipThumb src={src} /><span aria-hidden="true" className="select-none">#{mention.n}</span></>;
   if (onOpen === undefined) return <span className={IMAGE_CHIP_CLS} role="img" aria-label={label}>{inner}</span>;
   // focused first, so the viewer gives the focus back here on close, as a thumbnail does (ChatWork.tsx)
   return <button type="button" aria-label={label} className={`${IMAGE_CHIP_CLS} m-0 [font-weight:inherit] cursor-zoom-in hover-fine:hover:border-border-hairline-active [@media(pointer:coarse)]:touch-manipulation`} title={t("Open image")} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(mention); }}>{inner}</button>;

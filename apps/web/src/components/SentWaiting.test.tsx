@@ -94,7 +94,7 @@ describe("SentWaitingList", () => {
     expect(markup).toMatch(/<img[^>]* src="blob:/u);
     expect(markup).toMatch(/class="chat-user-image-number\b[^"]*">#1</u);
     expect(markup).toContain('aria-label="[Image #1]"');
-    expect(textWithoutTags(markup)).toBe("#1#1 why is @src/app.ts this wide?");
+    expect(textWithoutTags(markup)).toBe("#1[Image #1]#1 why is @src/app.ts this wide?");
     const only = draw(imageMention(shot));
     expect(only).toContain("chat-user-image-number");
     expect(only).not.toContain("chat-bubble");
