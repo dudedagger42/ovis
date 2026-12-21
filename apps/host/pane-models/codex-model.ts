@@ -221,7 +221,7 @@ export function codexModelControl(sources: CodexModelSources): ModelControl {
   };
 
   return {
-    read: base.read,
+    read: () => base.read(),
     change: async (change: ModelChange): Promise<void> => {
       const offered = await sources.offered();
       const before = await sources.reported().then((now) => now, () => null);
