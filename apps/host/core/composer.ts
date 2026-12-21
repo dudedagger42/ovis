@@ -4,7 +4,7 @@ import { agySelection } from "../panes/agy-selection.ts";
 import { withoutTrailingBreaks } from "../../../packages/protocol/launch-rules.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { displayWidth, secretPrompt } from "../../../packages/protocol/secret-prompt.ts";
-import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE, WITHHELD_WORKING_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
+import { AGENT_INPUT_DRAFT_MESSAGE, CLAUDE_FOLDED_DRAFT_MESSAGE, FALLBACK_ENTER_WITHHELD_MESSAGE, GROK_SEND_UNCONFIRMED_MESSAGE, NO_AGENT_MESSAGE, PASTED_NOT_SENT_MESSAGE, submitNotTyped, WITHHELD_CHANGED_MESSAGE, WITHHELD_WORKING_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { withCheck } from "../herdr/channel.ts";
 import { HerdrError, paneProcessInfo, paneRead, paneScrollInfo, type ProcessInfo, faultOf, type HerdrFailureView } from "../herdr/client.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude, selectedPane as paneGet } from "../agents/claude/claude-selection.ts";
@@ -42,7 +42,7 @@ import { userHome } from "../../../packages/protocol/user-home.ts";
 import { claudeForegroundWaiting } from "../agents/claude/claude-store.ts";
 import { type GrokBeforeSend, grokEcho, grokQueue, sendGrokQueuedNow } from "./grok-queue.ts";
 import { withFinalConfirm } from "./target-guard.ts";
-import { drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, typedDraft } from "../../../packages/protocol/input-row.ts";
+import { codexInputRow, drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, type ScreenCell, typedDraft } from "../../../packages/protocol/input-row.ts";
 import { openCodeEditor } from "../../../packages/protocol/opencode-input.ts";
 
 const CLAUDE_INPUT_DRAFT_MESSAGE = "Claude Code's input box is not empty (a draft, bash mode, or a box that could not be read); send or clear it in the terminal, then send this message";
@@ -303,6 +303,28 @@ export async function freeAgentInput(paneId: string, agent: string | null, ident
     return;
   }
   if (codexScreens === "queue") throw new InputDraftError(null, identity, null, AGENT_INPUT_DRAFT_MESSAGE);
+}
+
+const CODEX_ENTER_RETRIES = 3;
+const CODEX_ENTER_POLL_MS = 500;
+const norm = (text: string): string => text.replace(/[\s\u00a0]+/g, " ").trim();
+
+/**
+ * What Codex's input box holds after a send: "mine" when its row shows the message (or its first line, or a
+ * `[Pasted Content N chars]` placeholder), "other" for a draft of someone else's or a screen of Codex's own, and
+ * "empty" for no draft. Only "mine" is ever pressed Enter for.
+ */
+export async function codexBoxHolds(paneId: string, message: string): Promise<"mine" | "other" | "empty"> {
+  // the text read alone: whether Codex draws a pasted placeholder dim was never measured, and a dim cell must not hide it
+  const live = (await paneRead({ paneId, source: "detection", format: "text" })).text;
+  if (codexOwnScreenOpen(live)) return "other";
+  const typed: ScreenCell[] = [];
+  if (codexInputRow(screenFromAnsi(live), typed) !== "draft") return "empty";
+  const shown = norm(typed.map((cell) => cell.char).join(""));
+  if (shown === "") return "empty";
+  if (/^\[Pasted Content \d+ chars\]/.test(shown)) return "mine";
+  const sent = norm(message);
+  return sent !== "" && (sent.startsWith(shown) || shown.startsWith(sent.slice(0, 40))) ? "mine" : "other";
 }
 
 const AGENT_BOX_READS = 3;
@@ -578,7 +600,7 @@ interface Submission {
 
 export function createSubmitText({ currentLifetime, options, lastTyped, attachments, terminalAttach, SUBMIT_DEADLINE_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS, SUBMIT_DELAY_MS }: {
   currentLifetime?: () => string | undefined;
-  options: { submitDeadlineMs?: number; submitDelayMs?: number; submitWait?: ((ms: number) => Promise<void>) | undefined; ompReportPollMs?: number; ompStartupMs?: number; openCodeStateDir?: string };
+  options: { submitDeadlineMs?: number; submitDelayMs?: number; codexEnterPollMs?: number; submitWait?: ((ms: number) => Promise<void>) | undefined; ompReportPollMs?: number; ompStartupMs?: number; openCodeStateDir?: string };
   lastTyped: Map<string, number>;
   attachments: ReadonlyMap<string, { cols: number }>;
   terminalAttach: () => Promise<boolean>;
@@ -693,6 +715,24 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
       }
       if (refusedFirstWrite(error)) writeStarted = false;
       return refusal(error);
+    };
+    /**
+     * Codex's paste handling can swallow the Enter that follows a long paste on Windows (codex 0.179): its box then shows
+     * the message, or `[Pasted Content N chars]`, and nothing is submitted. After the Enter, read the box; while it still
+     * holds this send (and only then), press Enter again, up to CODEX_ENTER_RETRIES times. A box with another draft, a
+     * Codex screen of its own, or a screen without colour gets no Enter. A box that still holds the send after the last
+     * retry answers pasted_not_sent, so the browser keeps its draft.
+     */
+    const confirmCodexEnter = async (message: string): Promise<void> => {
+      if (fromTerminal) return;
+      const poll = options.codexEnterPollMs ?? CODEX_ENTER_POLL_MS;
+      for (let round = 0; ; round++) {
+        await (options.submitWait ? options.submitWait(poll) : Bun.sleep(poll));
+        if (await codexBoxHolds(paneId, message) !== "mine") return;
+        if (round >= CODEX_ENTER_RETRIES) throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
+        authorize();
+        await inputController.sendKeys(activeWriter, paneId, ["Enter"], { guard: mayType, confirm: codexTarget ? confirmTarget : undefined }).catch(refusal);
+      }
     };
     /**
      * Send now's one more Enter for a Grok that queued the message (sendGrokQueuedNow), only on a fresh read of the
@@ -1152,6 +1192,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           // herdr's prompt already sent the Enter that queues a working Grok's follow-up. A failure
           // here must not fall through to another paste: the message is already in Grok's queue.
           await confirmGrokQueue(closeMention(sent));
+          if (agent === "codex") await confirmCodexEnter(sent);
           noteSubmitted(paneId, sent, recorded(command), sentAt);
           if (command) watch?.commit(command, [{ pasted: closeMention(sent) }], []);
           return;
@@ -1220,6 +1261,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         refusal(error);
       }
       if (!fromTerminal) await confirmGrokQueue(closeMention(sentText));
+      if (pickerAgent === "codex") await confirmCodexEnter(sentText);
       noteSubmitted(paneId, sentText, recorded(command), sentAt);
     } catch (error) {
       if (clearedDraft || writeStarted) afterWriteFailure?.();

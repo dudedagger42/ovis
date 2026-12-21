@@ -18,6 +18,7 @@ let calls: { method: string; params: Record<string, unknown> }[];
 let screen: string;
 let colored: string | undefined;
 let agent: string;
+let onCall: ((call: { method: string; params: Record<string, unknown> }) => void) | undefined;
 
 const recorded = (name: string): string => stripVTControlCharacters(readFileSync(new URL(`../../web/src/lib/fixtures-input-rows/codex/${name}.ansi`, import.meta.url), "utf8"));
 const recorded167 = (name: string): string => readFileSync(new URL(`../../web/src/lib/fixtures-input-rows/codex-0.167.0/${name}.txt`, import.meta.url), "utf8");
@@ -27,11 +28,12 @@ beforeEach(() => {
   calls = [];
   colored = undefined;
   agent = "codex";
+  onCall = undefined;
   socketBefore = process.env["HERDR_SOCKET"];
   const socket = join(root, "herdr.sock");
   process.env["HERDR_SOCKET"] = socket;
   listener = Bun.listen<{ buffer: string }>({
-    unix: socket,
+    unix: process.platform === "win32" ? `\\\\.\\pipe\\${socket}` : socket,
     socket: {
       open(socket) { socket.data = { buffer: "" }; },
       data(socket, chunk) {
@@ -39,6 +41,7 @@ beforeEach(() => {
         if (!socket.data.buffer.includes("\n")) return;
         const request = JSON.parse(socket.data.buffer) as { id: string; method: string; params?: Record<string, unknown> };
         calls.push({ method: request.method, params: request.params ?? {} });
+        onCall?.({ method: request.method, params: request.params ?? {} });
         const id = String(request.params?.["pane_id"] ?? request.params?.["target"] ?? "");
         const result = request.method === "pane.get"
           ? { pane: { pane_id: id, workspace_id: "w", tab_id: "w:t1", terminal_id: id, cwd: root, focused: false, revision: 0, agent, agent_status: "idle" } }
@@ -60,7 +63,7 @@ afterEach(() => {
 });
 
 const submit = () => createSubmitText({
-  options: { submitDelayMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+  options: { submitDelayMs: 0, codexEnterPollMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
   SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
 });
 const typed = () => calls.filter((call) => ["agent.prompt", "pane.send_text", "pane.send_keys"].includes(call.method));
@@ -127,4 +130,69 @@ it("leaves the terminal's own input line and other agents alone: neither is read
   calls = [];
   expect(await send()).toBeUndefined();
   expect(typed().map((call) => call.method)).toEqual(["agent.prompt"]);
+});
+
+/**
+ * Codex 0.179 on Windows swallowed the Enter after a long paste: its box showed `[Pasted Content N chars]` and nothing was
+ * submitted. The screens below are the recorded Ultra composer with its row replaced.
+ */
+const boxRead = (name: string, row?: string): void => {
+  const ansi = readFileSync(new URL(`../../web/src/lib/fixtures-input-rows/codex-0.167.0/${name}.ansi`, import.meta.url), "utf8");
+  colored = row === undefined ? ansi : ansi.replace("some words typed here", row);
+  screen = stripVTControlCharacters(colored);
+};
+const enters = () => calls.filter((call) => call.method === "pane.send_keys");
+const longMessage = "a long prompt ".repeat(300);
+const sendLong = () => submit()("w:p1", longMessage, longMessage, Date.now()).catch((error: unknown) => error);
+/** the box is empty until agent.prompt pastes; then it shows `row`, and an Enter empties it where `submits` says */
+const pasting = (row: string, submits: (enters: number) => boolean): void => {
+  boxRead("composer-ultra-empty-100");
+  let pressed = 0;
+  onCall = (call) => {
+    if (call.method === "agent.prompt") boxRead("composer-ultra-draft-100", row);
+    if (call.method === "pane.send_keys" && submits(++pressed)) boxRead("composer-ultra-empty-100");
+  };
+};
+
+it("presses Enter again when Codex swallowed the first one after a long paste, then answers ok", async () => {
+  pasting("[Pasted Content 4200 chars]", () => true);
+  expect(await sendLong()).toBeUndefined();
+  expect(enters()).toHaveLength(1);
+  expect(enters()[0]!.params["keys"]).toEqual(["Enter"]);
+});
+
+it("answers pasted_not_sent after three more Enters when the box still holds the send, so the draft stays", async () => {
+  pasting("[Pasted Content 4200 chars]", () => false);
+  const refused = await sendLong();
+  expect(refused).toBeInstanceOf(HerdrError);
+  expect((refused as HerdrError).code).toBe("pasted_not_sent");
+  expect(enters()).toHaveLength(3);
+});
+
+it("takes the second of three Enters as enough, and the message's own first line as this send", async () => {
+  pasting("a long prompt a long prompt", (pressed) => pressed === 2);
+  expect(await sendLong()).toBeUndefined();
+  expect(enters()).toHaveLength(2);
+});
+
+it("never presses Enter over another draft or an already submitted send", async () => {
+  pasting("some other words typed there", () => true);
+  expect(await sendLong()).toBeUndefined();
+  expect(enters()).toEqual([]);
+  calls = [];
+  boxRead("composer-ultra-empty-100");
+  onCall = undefined;
+  expect(await sendLong()).toBeUndefined();
+  expect(enters()).toEqual([]);
+});
+
+it("reads the box from the plain screen alone, as recorded from Codex 0.179 on Windows (a long paste, Enter swallowed)", async () => {
+  const frame = (row: string, hint: string): string => `\n  Local  ctrl+x b cycle\n\n\n${row}\n\n  GPT-6.2-Sol medium · B:\\Claude\\scratch-codex${hint}`;
+  screen = frame("› Ask Codex to do anything", "\n  ← for agents · ? for shortcuts");
+  onCall = (call) => {
+    if (call.method === "agent.prompt") screen = frame("› [Pasted Content 3662 chars]", "");
+    if (call.method === "pane.send_keys") screen = frame("› Ask Codex to do anything", "\n  ← for agents · ? for shortcuts");
+  };
+  expect(await sendLong()).toBeUndefined();
+  expect(enters()).toHaveLength(1);
 });
