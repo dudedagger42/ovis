@@ -957,6 +957,13 @@ describe("Codex's model list (codex-model.ts)", () => {
     expect(codexModel.codexStatusLine("› hi\n\n  GPT-6.1 Terra high · b\n  ← for agents · ? for shortcuts")).toEqual({ model: "gpt-6.1-terra", effort: "high" });
     expect(codexModel.codexStatusLine(models)).toBeNull();
   });
+
+  it("reads a narrow pane's list: the last row's description and the levels' title wrapped", () => {
+    const models = "  Select Model and Effort\n\n› 1. GPT-6.3-Astra  Our most\n                    capable.\n  2. GPT-6.2-Sol    Fast and\n                    thrifty.\n\n  enter select · esc back";
+    expect(codexModel.codexListScreen(models)).toMatchObject({ kind: "models", rows: [{ label: "GPT-6.3-Astra" }, { label: "GPT-6.2-Sol" }] });
+    const levels = "  Select Reasoning Level for\n  GPT-6.2-Sol\n\n› 1. Low\n  2. Medium\n\n  enter default · s session · esc back";
+    expect(codexModel.codexListScreen(levels)).toMatchObject({ kind: "levels", model: "GPT-6.2-Sol", applies: "s" });
+  });
 });
 
 describe("Codex's strict input box read, which typing /model rests on (composer.ts codexInputEmpty)", () => {

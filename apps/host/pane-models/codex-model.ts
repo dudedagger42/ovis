@@ -84,7 +84,7 @@ export function codexListScreen(screen: string): CodexList | null {
     const row = ROW_RE.exec(text);
     if (row === null) {
       // what a narrow pane wrapped under a row's description
-      if (rows.length > 0 && /^\s{4,}\S/.test(text)) continue;
+      if (/^\s{4,}\S/.test(text)) continue;
       break;
     }
     const name = row[3]!.split(/\s{2,}/)[0]!.trim();
@@ -97,7 +97,12 @@ export function codexListScreen(screen: string): CodexList | null {
   for (let seen = 0; at >= 0 && seen < 5; at -= 1) {
     if (lines[at]!.trim() === "") continue;
     seen += 1;
-    const title = TITLE_RE.exec(lines[at]!);
+    let heading = lines[at]!;
+    // a narrow pane wraps the model's name under the levels' title, and the two are read as one (dialogs/codex.ts)
+    if (/^\s*Select Reasoning Level for\b/.test(heading)) {
+      for (let next = at + 1; lines[next]?.trim(); next += 1) heading += ` ${lines[next]!.trim()}`;
+    }
+    const title = TITLE_RE.exec(heading);
     if (title) return { kind: title[1] ? "models" : "levels", rows, model: title[2] ?? null, applies: applies(hint[0]) };
   }
   return null;
