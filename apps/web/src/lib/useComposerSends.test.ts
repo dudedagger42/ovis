@@ -831,3 +831,19 @@ it("does not resend a local Claude copy without its original target", async () =
     expect(pendingMessages.read(owner)).toMatchObject([{ id: copy.id, state: "held", error: { code: "pending_target_changed" } }]);
   } finally { pendingMessages.removeCopy(owner, copy.id); saved.restore(); }
 });
+
+it("sends through a reconnecting socket, and says so rather than doing nothing when none is coming back", async () => {
+  const pane = "reconnecting-pane", shown: string[] = [];
+  const t = ((text: string) => text) as ComposerSendsDeps["t"];
+  const calls: string[] = [];
+  const submit = (text: string) => { calls.push(text); return Promise.resolve<SubmitResult>({ ok: true }); };
+  const coming = sends(pane, { ok: true }, shown, { t, agent: "claude", agentStatus: "idle", socketRef: { current: { connected: false, reconnecting: true } as HerdrSocket }, submitComposerMessage: submit });
+  expect(await coming.composerSend("hello")).toBe(true);
+  expect(calls).toEqual(["hello"]);
+  const gone = sends(pane, { ok: true }, shown, { t, agent: "claude", agentStatus: "idle", socketRef: { current: { connected: false, reconnecting: false } as HerdrSocket }, submitComposerMessage: submit });
+  expect(await gone.composerSend("again")).toContain("disconnected");
+  expect(calls).toEqual(["hello"]);
+  // a queued message needs the connection up: it says so too
+  const queued = sends(pane, { ok: true }, shown, { t, agent: "claude", agentStatus: "working", settings: { autoSendQueued: true }, socketRef: { current: { connected: false, reconnecting: true } as HerdrSocket }, submitComposerMessage: () => null });
+  expect(await queued.composerSend("later")).toContain("disconnected");
+});

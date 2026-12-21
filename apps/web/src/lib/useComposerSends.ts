@@ -132,7 +132,9 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         }
         return sendAnswer(pane, answering, choice);
       }
-      if (!(socketRef.current?.connected || socketRef.current?.reconnecting) || heldRef.current || secretRef.current !== null) return false;
+      if (heldRef.current || secretRef.current !== null) return false;
+      // never a silent nothing: a connection that is neither up nor coming back says so, and the draft stays
+      if (!(socketRef.current?.connected || socketRef.current?.reconnecting)) return t("Not sent: the terminal is disconnected.");
       // the PC checks Claude's box holds exactly this paste, and that it is the same Claude, before it presses anything
       if (withheld !== undefined) {
         const sentAt = Date.now(), sentAfter = pane === null ? null : waitingBaseline(waitingKey(machineId, pane));
@@ -209,6 +211,8 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       const askedId = askedKey === null ? null : rememberWaitingSend(askedKey, text, sentAt, sentAfter, timingPaint("send", started));
       if (askedId !== null) setChatLocalSend((current) => ({ key: current.key + 1, navigationGeneration: navigation }));
       const takeBack = (): void => { if (askedKey !== null && askedId !== null) dismissWaitingSend(askedKey, askedId); };
+      // a queue or a hold needs the connection up (it is not held for it): say so rather than do nothing
+      if (result === null && !socket?.connected) return t("Not sent: the terminal is disconnected.");
       return result === null ? false : result.then((answer) => {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.

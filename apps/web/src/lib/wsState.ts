@@ -98,6 +98,8 @@ export class SocketState {
   readonly lostInput = new Map<string, { lifetime: string | undefined | null; typed: string[] }>();
   /** the herdr this connection proved by a trusted features frame or its snapshot (`herdr_lifetime`); null until then */
   lifetime: string | undefined | null = null;
+  /** the herdr an earlier connection of this socket proved, kept while a new one has not (null: none yet) */
+  priorLifetime: string | undefined | null = null;
   readonly conversationWanted = new Set<string>();
   retries = 0;
   /** When this connection opened; a brief open must not restart a flapping connection's retries. */

@@ -1124,7 +1124,7 @@ export function PaneTerminal({
           turnFailed={turnFailed}
           metadata={chatMetadata?.pane === paneId ? chatMetadata.value : null}
           connected={connected && !held}
-          reconnecting={!connected && !held && connectedBefore && socketRef.current?.reconnecting === true}
+          reconnecting={!connected && !held && connectedBefore}
           connectedBefore={connectedBefore}
           answerHint={viewOnly ? t("View only") : answering === null ? null
             : pendingAnswer?.promptId === answering.id ? t("Confirm your answer in the card above, or type another…") : answerHint(answering)}

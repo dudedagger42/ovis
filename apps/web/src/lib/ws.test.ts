@@ -2740,6 +2740,79 @@ it("holds a send tapped while the connection is coming back, and sends it once w
   }
 });
 
+it("hands a send that waited for the connection to a replaced herdr to nobody, and keeps its text", async () => {
+  jest.useFakeTimers();
+  const { client, socket } = liveClient(["submit"]);
+  try {
+    socket.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L1" }, features: ["input-ready", "submit"] });
+    socket.disconnect();
+    const waiting = client.submit("w1:p1", "typed for L1", "typed for L1");
+    jest.advanceTimersByTime(500);
+    const fresh = FakeSocket.last;
+    fresh.open();
+    fresh.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L2" }, features: ["input-ready", "submit"] });
+    await settle();
+    expect(await waiting).toMatchObject({ ok: false, code: "pending_target_changed" });
+    expect(fresh.sent.filter((frame) => frame.type === "submit")).toEqual([]);
+  } finally {
+    client.close();
+    jest.useRealTimers();
+  }
+});
+
+it("sends a waiting send to the same herdr only after the new connection's features, so its receipt can be recovered", async () => {
+  jest.useFakeTimers();
+  const { client, socket } = liveClient(["submit", "task-receipts"]);
+  try {
+    socket.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L1" }, features: ["input-ready", "submit", "task-receipts"] });
+    socket.disconnect();
+    const waiting = client.submit("w1:p1", "hello", "hello");
+    jest.advanceTimersByTime(500);
+    const fresh = FakeSocket.last;
+    fresh.open();
+    await settle();
+    expect(fresh.sent.filter((frame) => frame.type === "submit")).toEqual([]);
+    fresh.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L1" }, features: ["input-ready", "submit", "task-receipts"] });
+    await settle(); await settle();
+    const sent = fresh.sent.filter((frame) => frame.type === "submit");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.command_key).toBeDefined();
+    // the connection drops before the PC answered: the next one asks about it instead of the send being given up
+    fresh.disconnect();
+    jest.advanceTimersByTime(500);
+    const third = FakeSocket.last;
+    third.open();
+    third.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L1" }, features: ["input-ready", "submit", "task-receipts"] });
+    await settle();
+    expect(third.sent.filter((frame) => frame.type === "task-lookup")).toHaveLength(1);
+    third.receive({ type: "task-receipt", request_id: sent[0]!.command_key, pane_id: "w1:p1", state: "accepted", accepted_at: "2026-12-21T00:00:00.000Z" });
+    await settle();
+    expect(await waiting).toMatchObject({ ok: true, replayed: true });
+  } finally {
+    client.close();
+    jest.useRealTimers();
+  }
+});
+
+it("keeps a socket whose page was hidden while frames kept arriving, and replaces one that heard nothing", async () => {
+  jest.useFakeTimers();
+  const page = fakePage();
+  const { client, socket } = liveClient(["submit", "ping"]);
+  try {
+    page.hide();
+    for (let second = 0; second < 6; second++) {
+      jest.advanceTimersByTime(10_000);
+      socket.receive({ type: "pane-status", pane_id: "w1:p1", agent_status: "working" });
+    }
+    page.show();
+    expect(FakeSocket.last).toBe(socket);
+  } finally {
+    client.close();
+    page.restore();
+    jest.useRealTimers();
+  }
+});
+
 it("gives up a send that waited for the connection past its limit, as not transmitted, and sends nothing later", async () => {
   jest.useFakeTimers();
   const { client, socket } = liveClient(["submit"]);

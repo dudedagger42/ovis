@@ -136,7 +136,7 @@ export class HerdrSocket {
     // back after a long hide, a phone's socket reads OPEN but is dead: a probe would take its 3 s twice to say so, and a send
     // would wait behind it. A relay carrier resumes its own stream (drop), so only a direct socket is replaced here
     const socket = this.conn.socket;
-    if (away >= STALE_AFTER_HIDDEN_MS && socket?.readyState === SOCKET_OPEN && this.carrier.resumable !== true && !this.conn.disposed && !this.conn.stopped) {
+    if (away >= STALE_AFTER_HIDDEN_MS && Date.now() - this.conn.lastFrameAt >= STALE_AFTER_HIDDEN_MS && socket?.readyState === SOCKET_OPEN && this.carrier.resumable !== true && !this.conn.disposed && !this.conn.stopped) {
       this.dropNow(socket);
       return;
     }
@@ -295,6 +295,8 @@ export class HerdrSocket {
     this.conn.outputSeen.clear();
     this.conn.zstdStreams.clear();
     this.conn.featuresKnown = false;
+    // the herdr the last connection proved is kept for a send that waits for this one to open (submit)
+    if (this.conn.lifetime !== null) this.conn.priorLifetime = this.conn.lifetime;
     this.conn.lifetime = null;
     this.conn.terminalHistory = false;
     this.conn.featuresSeen = new Promise((resolve) => { this.conn.markFeatures = resolve; });
@@ -1170,12 +1172,23 @@ export class HerdrSocket {
     // opens: the caller shows it as sent at once and keeps its text until the PC's receipt (an answer that names no
     // delivery leaves the draft where it was)
     if (!this.connected && this.reconnecting && delivery === "immediate" && resendId === undefined && !typed) {
+      // the herdr it was typed for: a replaced herdr that reuses the pane ID must never be handed it
+      const queuedFor = this.conn.lifetime !== null ? this.conn.lifetime : this.conn.priorLifetime;
       return new Promise<SubmitResult>((resolve) => {
         let timer = 0;
         const run = (): void => {
           window.clearTimeout(timer);
-          const sent = this.submit(paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent, selection, withheld);
-          if (sent === null) resolve(RECONNECT_FAILED); else void sent.then(resolve);
+          // the new connection's word on what it supports and which herdr it is comes first: a send before it would carry no
+          // receipt to recover from, and could go to another herdr's pane
+          void this.conn.featuresSeen.then(() => {
+            if (!this.connected || !this.conn.featuresKnown) { resolve(RECONNECT_FAILED); return; }
+            if (queuedFor === null || this.conn.lifetime !== queuedFor) {
+              resolve({ ok: false, code: "pending_target_changed", message: "The PC's terminals were replaced while reconnecting. Nothing was sent." });
+              return;
+            }
+            const sent = this.submit(paneId, text, payload, typed, delivery, clearDraft, sendAnyway, resendId, generation, agentOnly, holdOnly, commandKey, onSent, selection, withheld);
+            if (sent === null) resolve(RECONNECT_FAILED); else void sent.then(resolve);
+          });
         };
         timer = window.setTimeout(() => { this.conn.openWaiters.delete(run); resolve(RECONNECT_FAILED); }, RECONNECT_SEND_WAIT_MS);
         this.conn.openWaiters.add(run);
