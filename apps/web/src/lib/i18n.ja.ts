@@ -294,6 +294,7 @@ const BASE: Record<string, string> = {
   "Worked {duration}": "{duration} 作業",
   "Share link": "リンクを共有",
   "Copy address": "アドレスをコピー",
+  "Not sent: the terminal is disconnected.": "未送信: ターミナルが切断されています。",
   "Link copied": "リンクをコピーしました",
   "That agent has closed: its workspace is open": "そのエージェントは閉じられました。代わりにワークスペースを開きました",
   "That link's workspace is closed": "そのリンクのワークスペースは閉じられています",

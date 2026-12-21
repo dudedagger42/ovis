@@ -169,6 +169,7 @@ export function submitNote(code: string, message: string, agent?: string | null)
   if (code === "first_message_unattended") return t("Not sent: the page that started this agent left before it was ready. Send it now or discard it.");
   if (code === "first_message_launch_ended") return t("Not sent: the agent started for this message has ended. Review the message before sending it.");
   if (code === "session_target_unsupported") return t("This PC can't send to the selected conversation. Your draft stayed here. Use the terminal.");
+  if (code === "reconnect_unconfirmed") return t("Could not confirm the PC's terminals after reconnecting. Send it again.");
   if (code === "pending_target_changed") return t("Not sent: the pane's terminal or agent session changed. Review the message before sending it again.");
   if (code === "typed_while_waiting") return t("Not sent: something was typed in the terminal while omp was starting. Check its input line there, then send this message.");
   if (code === "disconnected" || code === "timeout" || (code === "submit_changed" && (agent === "codex" || message === GROK_SEND_UNCONFIRMED_MESSAGE))) {

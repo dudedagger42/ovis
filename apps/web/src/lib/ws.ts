@@ -1175,14 +1175,17 @@ export class HerdrSocket {
       // the herdr it was typed for: a replaced herdr that reuses the pane ID must never be handed it
       const queuedFor = this.conn.lifetime !== null ? this.conn.lifetime : this.conn.priorLifetime;
       return new Promise<SubmitResult>((resolve) => {
-        let timer = 0;
+        let timer = 0, over = false;
         const run = (): void => {
-          window.clearTimeout(timer);
+          // the 10 s limit keeps running until the features word is in: a socket that opens and never says it ends the wait
           // the new connection's word on what it supports and which herdr it is comes first: a send before it would carry no
           // receipt to recover from, and could go to another herdr's pane
           void this.conn.featuresSeen.then(() => {
+            window.clearTimeout(timer);
+            if (over) return;
             if (!this.connected || !this.conn.featuresKnown) { resolve(RECONNECT_FAILED); return; }
-            if (queuedFor === null || this.conn.lifetime !== queuedFor) {
+            if (queuedFor === null) { resolve({ ok: false, code: "reconnect_unconfirmed", message: "Could not confirm the PC's terminals after reconnecting. Nothing was sent." }); return; }
+            if (this.conn.lifetime !== queuedFor) {
               resolve({ ok: false, code: "pending_target_changed", message: "The PC's terminals were replaced while reconnecting. Nothing was sent." });
               return;
             }
@@ -1190,7 +1193,7 @@ export class HerdrSocket {
             if (sent === null) resolve(RECONNECT_FAILED); else void sent.then(resolve);
           });
         };
-        timer = window.setTimeout(() => { this.conn.openWaiters.delete(run); resolve(RECONNECT_FAILED); }, RECONNECT_SEND_WAIT_MS);
+        timer = window.setTimeout(() => { over = true; this.conn.openWaiters.delete(run); resolve(RECONNECT_FAILED); }, RECONNECT_SEND_WAIT_MS);
         this.conn.openWaiters.add(run);
       });
     }

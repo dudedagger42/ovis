@@ -2813,6 +2813,50 @@ it("keeps a socket whose page was hidden while frames kept arriving, and replace
   }
 });
 
+it("gives up a send whose new connection never says what it supports, at the limit, and sends nothing", async () => {
+  jest.useFakeTimers();
+  const { client, socket } = liveClient(["submit"]);
+  try {
+    socket.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L1" }, features: ["input-ready", "submit"] });
+    socket.disconnect();
+    const waiting = client.submit("w1:p1", "hello", "hello");
+    jest.advanceTimersByTime(500);
+    const fresh = FakeSocket.last;
+    fresh.open();
+    await settle();
+    jest.advanceTimersByTime(10_001);
+    expect(await waiting).toMatchObject({ ok: false, code: "not_transmitted" });
+    fresh.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L1" }, features: ["input-ready", "submit"] });
+    await settle(); await settle();
+    expect(fresh.sent.filter((frame) => frame.type === "submit")).toEqual([]);
+  } finally {
+    client.close();
+    jest.useRealTimers();
+  }
+});
+
+it("says the PC's terminals could not be confirmed when no herdr was ever proven to this socket", async () => {
+  jest.useFakeTimers();
+  const client = new HerdrSocket("ws://test/ws");
+  try {
+    client.connect();
+    const socket = FakeSocket.last;
+    socket.open();
+    socket.disconnect();
+    const waiting = client.submit("w1:p1", "hello", "hello");
+    expect(waiting).not.toBeNull();
+    jest.advanceTimersByTime(500);
+    const fresh = FakeSocket.last;
+    fresh.open();
+    fresh.receive({ type: "snapshot", snapshot: { workspaces: [], panes: [], agents: [], layouts: [], herdr_lifetime: "L1" }, features: ["input-ready", "submit"] });
+    await settle(); await settle();
+    expect(await waiting).toMatchObject({ ok: false, code: "reconnect_unconfirmed" });
+  } finally {
+    client.close();
+    jest.useRealTimers();
+  }
+});
+
 it("gives up a send that waited for the connection past its limit, as not transmitted, and sends nothing later", async () => {
   jest.useFakeTimers();
   const { client, socket } = liveClient(["submit"]);

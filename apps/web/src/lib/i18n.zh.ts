@@ -296,6 +296,7 @@ const BASE: Record<string, string> = {
   "Worked {duration}": "共工作 {duration}",
   "Share link": "分享链接",
   "Copy address": "复制地址",
+  "Not sent: the terminal is disconnected.": "未发送：终端已断开连接。",
   "Link copied": "已复制链接",
   "That agent has closed: its workspace is open": "该 Agent 已关闭，已改为打开其工作区",
   "That link's workspace is closed": "该链接的工作区已关闭",
