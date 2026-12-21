@@ -13,6 +13,15 @@ import { HISTORY_PROMPTS } from "./settings.ts";
 import type { Settings } from "./settings-model.ts";
 import type { TelemetryViewSource } from "../../../../packages/protocol/telemetry.ts";
 import { tally, usageCounters, type UsageCounters } from "./usageCounters.ts";
+import { currentWaitingSends, subscribeWaitingSends, waitingKey, WAITING_SEND_MS } from "./sentWaiting.ts";
+
+/** How long the pane's youngest unanswered send still counts as waiting, in ms (0 when none does) */
+function waitingSendLeft(machineId: string, paneId: string): number {
+  const now = Date.now();
+  let left = 0;
+  for (const send of currentWaitingSends(waitingKey(machineId, paneId))) if (send.unanswered !== true) left = Math.max(left, send.at + WAITING_SEND_MS - now);
+  return left;
+}
 
 /**
  * The lens a pane opens in: the one picked for it by hand, remembered per pane, else its default
@@ -101,7 +110,18 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     const timer = setTimeout(() => setGraceOver(agentlessPane), AGENT_GONE_GRACE.ms);
     return () => clearTimeout(timer);
   }, [agentlessPane]);
-  const agentGone = agentlessPane !== null && graceOver === agentlessPane;
+  // A message the user sent from this chat and the agent has not answered yet keeps the chat as well: a slow agent start on a
+  // phone's link or a Windows host reads as "no agent" for longer than the grace, and a send must never move the user
+  // out of the chat they sent it from. Should the agent really be gone, the next message is kept from the shell below
+  const sendWaiting = useSyncExternalStore(subscribeWaitingSends, () => selectedPaneId !== null && waitingSendLeft(selectedMachineId, selectedPaneId) > 0);
+  // a send that waits longer than its own timeout (WAITING_SEND_MS) no longer holds the chat: re-read when it runs out
+  const [ranOut, runOut] = useState(0);
+  useEffect(() => {
+    if (!sendWaiting || selectedPaneId === null) return;
+    const timer = setTimeout(() => runOut((n) => n + 1), waitingSendLeft(selectedMachineId, selectedPaneId) + 20);
+    return () => clearTimeout(timer);
+  }, [sendWaiting, selectedMachineId, selectedPaneId, ranOut]); // a younger send may still wait: time it too
+  const agentGone = agentlessPane !== null && graceOver === agentlessPane && !sendWaiting;
   const lensKey = JSON.stringify([selectedPaneId, selectedMachineId, lifetime ?? null, selectedPane !== null, selectedAgent !== null, terminalAttach, settings.defaultView, agentGone]);
   // a link's or an alert's lens was for the pane it named under the herdr then: a pane ID another
   // herdr gave out again is not that pane, so the lens it named goes with that herdr
