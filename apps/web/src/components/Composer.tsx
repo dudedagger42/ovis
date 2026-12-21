@@ -25,6 +25,9 @@ import {
   COMPOSER_TEXT_CLS,
 } from "./composerClasses.ts";
 import { ComposerLeftControls, ComposerQuickRows, ComposerSendStop } from "./ComposerControls.tsx";
+import { host } from "../lib/host.ts";
+import { uploadedImageUrl } from "../lib/uploadedImages.ts";
+import { ComposerImageChips } from "./ComposerImageChips.tsx";
 import { ComposerMenus } from "./ComposerMenu.tsx";
 import { ComposerNoteLine } from "./ComposerNoteLine.tsx";
 import { ComposerStatusRow, useComposerUsage } from "./ComposerStatus.tsx";
@@ -994,6 +997,20 @@ export function Composer({
   useLayoutEffect(fitStatus, [fitStatus, agent, paneModel.shown.model, paneModel.shown.effort, paneModel.state, paneModel.trouble, metadata?.permission_mode,
     metadata?.context?.window, mobile, usageCaption, usage?.problem, hintText, dictation.shown, backgroundTasks,
     plan?.done, plan?.total, plan?.current, statusCompact, facesLoaded, t]);
+  // each `[Image #n]` label of the box, drawn over as a thumbnail chip with an x (ComposerImageChips.tsx)
+  const imageChips = useMemo(() => images.current.labels.chips(text).map((chip) => {
+    const path = chip.path;
+    return { start: fieldOffset(text, chip.start), end: fieldOffset(text, chip.end), n: chip.n, src: uploadedImageUrl(machineId, paneId, path) ?? host.files.fileUrl(path, paneId, machineId) };
+  }), [text, machineId, paneId]);
+  /** the chip's x: its label goes from the box, and one space beside it, and with it the image from the draft and the send */
+  const removeImageChip = useCallback((chip: { start: number; end: number }) => {
+    const field = fieldText(textRef.current);
+    let { start, end } = chip;
+    if (field[end] === " ") end++;
+    else if (start > 0 && field[start - 1] === " ") start--;
+    setTextAndCaret(field.slice(0, start) + field.slice(end), start);
+    textareaRef.current?.focus({ preventScroll: true });
+  }, [setTextAndCaret]);
   const menuId = `composer-menu-${paneId}`;
   // the arrow keys move the selection, not the focus (it stays in the box), so the browser does not scroll to it
   useEffect(() => {
@@ -1116,6 +1133,7 @@ export function Composer({
           onInput={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
           onChange={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
         />
+        {imageChips.length > 0 && <ComposerImageChips field={fieldText(text)} chips={imageChips} boxRef={textareaRef} onRemove={removeImageChip} />}
         <textarea
           ref={measurementRef}
           className={COMPOSER_MEASURE_CLS}

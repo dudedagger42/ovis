@@ -958,3 +958,33 @@ it("keeps an image's label through an edit of a CRLF draft", async () => {
   await click("Send message");
   expect(sent).toEqual([`one\n@${path("shot")} two!`]);
 });
+
+// The box's labels are painted over as thumbnail chips with an x: the text stays for the caret, undo and the draft
+it("draws each image label as a chip with an x, and a label typed by hand stays plain text", async () => {
+  composerDrafts.set(draftKey, `@${path("a")} and @${path("b")} why? [Image #7]`, "replace");
+  await open();
+  expect(box().value).toBe("[Image #1] and [Image #2] why? [Image #7]");
+  const chips = [...page.container.querySelectorAll("[data-image-chip]")];
+  expect(chips.map((chip) => chip.getAttribute("data-image-chip"))).toEqual(["1", "2"]);
+  expect(page.container.querySelectorAll(".composer-chip-remove").length).toBe(2);
+  // the layer's text is never drawn: only the chips are
+  expect(page.one("[data-composer-chips]").className).toContain("text-transparent");
+});
+
+it("removes a chip's label and its image from the draft and the send, and keeps the rest", async () => {
+  const sent: string[] = [];
+  composerDrafts.set(draftKey, `@${path("a")} and @${path("b")} why?`, "replace");
+  await open(null, (message) => { sent.push(message); return true; });
+  await act(async () => { (page.container.querySelectorAll(".composer-chip-remove")[0] as HTMLButtonElement).click(); });
+  expect(box().value).toBe("and [Image #2] why?");
+  expect(composerDrafts.read(draftKey).text).toBe(`and @${path("b")} why?`);
+  expect(page.container.querySelectorAll("[data-image-chip]").length).toBe(1);
+  await act(async () => { button("Send message").click(); });
+  expect(sent).toEqual([`and @${path("b")} why?`]);
+});
+
+it("draws no chip layer when the draft holds no image", async () => {
+  await open();
+  await type("plain [Image #1] text");
+  expect(page.container.querySelector("[data-composer-chips]")).toBeNull();
+});

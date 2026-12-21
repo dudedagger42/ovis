@@ -49,7 +49,7 @@ function SentMessage({ text, capped = false, waiting = false, children }: { text
     {images.length > 0 && <ImageGallery images={images} className="chat-user-images" numbered />}
     <div className={rowCls}>
       {words && <div className={bubbleCls}><div className={`chat-bubble-body${capped ? ` ${CHAT_BUBBLE_BODY_CAPPED_CLS}` : ""}`}>
-        {inline === null ? text : inline.split(inline.source).map((piece, index) => typeof piece === "string" ? piece : <ImageChip key={index} mention={piece} onOpen={inline.open} />)}
+        {inline === null ? text : inline.split(inline.source).map((piece, index) => typeof piece === "string" ? piece : <ImageChip key={index} mention={piece} src={inline.src(piece)} onOpen={inline.open} />)}
       </div></div>}
       {children}
     </div>

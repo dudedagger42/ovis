@@ -379,7 +379,7 @@ function ImageThumb({ image, number, layout, onOpen }: { image: GalleryImage; nu
   // clicked button on its own)
   return <button type="button" className={`${IMAGE_THUMB_BASE} ${IMAGE_THUMB_LAYOUTS[layout]}`} title={t("Open image")} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(); }}>
     <ReservedImage src={image.src} alt={image.name} slot />
-    {number !== undefined && <span className="chat-user-image-number absolute top-[var(--space-1)] left-[var(--space-1)] px-[var(--space-2)] rounded-pill bg-[color-mix(in_srgb,var(--bg)_85%,transparent)] text-text-strong font-mono text-xs leading-[1.5] pointer-events-none">{t("[Image #{n}]", { n: number })}</span>}
+    {number !== undefined && <span className="chat-user-image-number absolute top-[var(--space-1)] left-[var(--space-1)] px-[var(--space-2)] rounded-pill bg-[color-mix(in_srgb,var(--bg)_85%,transparent)] text-text-strong font-mono text-xs leading-[1.5] pointer-events-none">#{number}</span>}
   </button>;
 }
 
@@ -422,7 +422,7 @@ export function useUserImages(paneId: string, parts: readonly ConversationPart[]
     // only an upload, which the box showed as its label, becomes a chip: a path the user typed stays as typed
     const chips = mentions.filter((mention) => labelsUpload(machineId, mention.path));
     const tokens = imageMentionTokens(text, chips);
-    return { images, words: words || chips.length < mentions.length, inline: tokens === null ? null : { ...tokens, text, open: (mention) => openViewer(images, mention.n - 1) } };
+    return { images, words: words || chips.length < mentions.length, inline: tokens === null ? null : { ...tokens, text, open: (mention) => openViewer(images, mention.n - 1), src: (mention) => images[mention.n - 1]?.src } };
   }, [machineId, paneId, parts, text, t, openViewer, uploads]);
 }
 

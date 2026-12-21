@@ -142,6 +142,11 @@ export class ImageLabels {
     return state?.box === box ? state.labels.find((label) => label.path === path) : undefined;
   }
 
+  /** The labels standing for images in the box's text `box`, in order: what the composer draws as chips. */
+  chips(box: string): readonly { start: number; end: number; path: string; n: number }[] {
+    return (this.shown.get(box) ?? []).map(({ start, end, path }) => ({ start, end, path, n: this.numbers.get(path) ?? 0 }));
+  }
+
   /** Forgets every image the saved draft `saved` no longer holds (a send, or a draft replaced from elsewhere). */
   keepOnly(saved: string): void {
     const kept = new Set(imageMentions(this.machineId, saved).map(({ path }) => path));

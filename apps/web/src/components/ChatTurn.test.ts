@@ -594,9 +594,11 @@ describe("an agent turn's folded work, drawn again", () => {
 describe("a user message's images", () => {
   const shot = "/work/My App/.ovis/paste-20261202-080000-0a1b2c3d.png";
   const other = "/work/.ovis/shot-20261202-080100-0a1b2c3e.png";
-  const chips = (html: string) => [...html.matchAll(/class="markdown-image-chip[^"]*"[^>]*>([^<]*)</g)].map((match) => match[1]);
-  const numbers = (html: string) => [...html.matchAll(/class="chat-user-image-number[^"]*"[^>]*>([^<]*)</g)].map((match) => match[1]);
-  const bubble = (html: string) => (/class="chat-bubble-body[^"]*">(.*?)<\/div><\/div>/s.exec(html)?.[1] ?? "").replace(/<[^>]*>/g, "");
+  // a chip is a thumbnail and its number; the marker the agent reads is only its accessible name, never visible text
+  const CHIP = /<(span|button)\b(?=[^>]*markdown-image-chip)[^>]*aria-label="([^"]*)"[^>]*>.*?#\d+<\/span><\/\1>/g;
+  const chips = (html: string) => [...html.matchAll(CHIP)].map((match) => match[2]);
+  const numbers = (html: string) => [...html.matchAll(/class="chat-user-image-number[^"]*"[^>]*>#(\d+)</g)].map((match) => `[Image #${match[1]}]`);
+  const bubble = (html: string) => (/class="chat-bubble-body[^"]*">(.*?)<\/div><\/div>/s.exec(html)?.[1] ?? "").replace(CHIP, "$2").replace(/<[^>]*>/g, "");
 
   it("draws each image the words name as a numbered chip in its place, its thumbnail numbered the same, other paths as typed", () => {
     const html = render([text(`${imageMention(shot)}why does this differ from ${imageMention(other)}in @src/app.ts?`)], { live: false }, "user");
@@ -630,7 +632,7 @@ describe("a user message's images", () => {
   it("draws an image named in a code block or display math as its chip too, the rest of the block as typed", () => {
     const html = render([text(`run\n\n\`\`\`sh\nopen @${shot} now\n\`\`\`\n\n$$\nx = @${other}\n$$`)], { live: false }, "user");
     expect(chips(html)).toEqual(["[Image #1]", "[Image #2]"]);
-    const blocks = [...html.matchAll(/<pre class="hl-code"><code>(.*?)<\/code><\/pre>/gs)].map((match) => match[1]!.replace(/<[^>]*>/g, ""));
+    const blocks = [...html.matchAll(/<pre class="hl-code"><code>(.*?)<\/code><\/pre>/gs)].map((match) => match[1]!.replace(CHIP, "$2").replace(/<[^>]*>/g, ""));
     expect(blocks).toEqual(["open [Image #1] now", "x = [Image #2]"]);
   });
 
@@ -663,7 +665,8 @@ describe("a user message's images", () => {
       await page.render(createElement(SettingsProvider, { children: createElement(OpenFileContext.Provider, { value: (path: string) => { files.push(path); },
         children: createElement(Turn, { paneId: "w1:p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }) }) }));
       const code = page.container.querySelector("pre")!;
-      expect(code.querySelector(".markdown-image-chip")?.textContent).toBe("[Image #1]");
+      expect(code.querySelector(".markdown-image-chip")?.getAttribute("aria-label")).toBe("[Image #1]");
+      expect(code.querySelector(".markdown-image-chip")?.textContent).toBe("#1");
       await act(async () => { code.querySelector<HTMLButtonElement>(".markdown-file")!.click(); });
       expect(files).toEqual(["/work/src/app.ts"]);
     });

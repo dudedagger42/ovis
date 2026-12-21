@@ -18,6 +18,10 @@ export const COMPOSER_SURFACE_DRAGGING_CLS =
 const COMPOSER_FIELD_SHARED_CLS =
   "[grid-area:text] w-full min-w-0 max-h-[10lh] pt-[var(--space-4)] pr-[var(--space-4)] pb-[var(--space-1)] pl-[var(--space-4)] [@media(max-width:480px)]:pt-[var(--space-3)] [@media(max-width:480px)]:pr-[var(--space-3)] [@media(max-width:480px)]:pb-0 [@media(max-width:480px)]:pl-[var(--space-3)] resize-none overflow-x-hidden overflow-y-auto [overflow-wrap:anywhere] [scrollbar-gutter:stable] [scrollbar-width:thin] [scrollbar-color:var(--border-strong)_transparent] bg-transparent border-0 outline-0 text-text-strong caret-[var(--caret-color)] [font-family:var(--font-chat,var(--font-ui))] text-[length:max(var(--fs-input),calc(var(--fs-chat)*var(--chat-scale,1)))] leading-[var(--lh-base)] [@media(hover:hover)_and_(pointer:fine)]:text-[length:max(11px,calc(var(--fs-chat)*var(--chat-scale,1)))] [@media(hover:hover)_and_(pointer:fine)]:leading-[var(--lh-code)]";
 
+/** The chip layer over the box: the box's own text metrics, its text unseen, clipped to the box (ComposerImageChips.tsx). */
+export const COMPOSER_CHIPS_CLS =
+  `composer-chips ${COMPOSER_FIELD_SHARED_CLS} absolute top-0 left-0 z-[1] h-0 min-h-0 whitespace-pre-wrap pointer-events-none select-none text-transparent`;
+
 export const COMPOSER_TEXT_CLS =
   `composer-text ${COMPOSER_FIELD_SHARED_CLS} min-h-[calc(1lh+var(--space-5))] [@media(pointer:coarse)]:max-h-[min(10lh,max(2lh,calc(var(--app-height,100dvh)*0.3)))] focus-visible:outline-0 placeholder:text-text-dim disabled:opacity-70 disabled:cursor-not-allowed`;
 

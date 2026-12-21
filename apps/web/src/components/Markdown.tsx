@@ -48,21 +48,32 @@ const SkillMatcherContext = createContext<SkillMatcher | null>(null);
  * The images a user message's words (`text`) name, held as tokens through the parse (lib/chatImages.ts):
  * each is drawn as its chip, which opens it.
  */
-export interface InlineImages extends ImageTokens { text: string; open: (mention: ImageMention) => void }
+export interface InlineImages extends ImageTokens { text: string; open: (mention: ImageMention) => void; src: (mention: ImageMention) => string | undefined }
 export const InlineImagesContext = createContext<InlineImages | null>(null);
 
 const IMAGE_CHIP_CLS = cn(
-  "markdown-image-chip",
-  badgeClasses("[&.markdown-image-chip]:font-mono [&.markdown-image-chip]:text-text-strong align-baseline", { tone: "accent", radius: "pill" }),
+  "markdown-image-chip inline-flex items-center gap-[var(--space-1)] align-middle whitespace-nowrap",
+  badgeClasses("[&.markdown-image-chip]:font-mono [&.markdown-image-chip]:text-text-strong", { tone: "accent", radius: "pill" }),
 );
 
-/** An image a message names, labelled in its place as Claude Code labels a pasted one. */
-export function ImageChip({ mention, onOpen }: { mention: ImageMention; onOpen?: ((mention: ImageMention) => void) | undefined }) {
+/** The small picture in a chip: the image itself where it is known, else a bare square. */
+export function ImageChipThumb({ src }: { src?: string | undefined }) {
+  return src === undefined || src === ""
+    ? <span aria-hidden="true" className="inline-block w-[1.2em] h-[1.2em] rounded-sm bg-border" />
+    : <img src={src} alt="" aria-hidden="true" draggable={false} className="inline-block w-[1.2em] h-[1.2em] rounded-sm object-cover" />;
+}
+
+/**
+ * An image a message names, drawn in its place as a small thumbnail chip, never as the raw `[Image #n]` the agent
+ * reads: that text is the chip's accessible name only. `src`: the image's picture, when it is known.
+ */
+export function ImageChip({ mention, src, onOpen }: { mention: ImageMention; src?: string | undefined; onOpen?: ((mention: ImageMention) => void) | undefined }) {
   const t = useT();
   const label = t("[Image #{n}]", { n: mention.n });
-  if (onOpen === undefined) return <span className={IMAGE_CHIP_CLS}>{label}</span>;
+  const inner = <><ImageChipThumb src={src} /><span aria-hidden="true">#{mention.n}</span></>;
+  if (onOpen === undefined) return <span className={IMAGE_CHIP_CLS} role="img" aria-label={label}>{inner}</span>;
   // focused first, so the viewer gives the focus back here on close, as a thumbnail does (ChatWork.tsx)
-  return <button type="button" className={`${IMAGE_CHIP_CLS} m-0 [font-weight:inherit] cursor-zoom-in hover-fine:hover:border-border-hairline-active [@media(pointer:coarse)]:touch-manipulation`} title={t("Open image")} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(mention); }}>{label}</button>;
+  return <button type="button" aria-label={label} className={`${IMAGE_CHIP_CLS} m-0 [font-weight:inherit] cursor-zoom-in hover-fine:hover:border-border-hairline-active [@media(pointer:coarse)]:touch-manipulation`} title={t("Open image")} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onOpen(mention); }}>{inner}</button>;
 }
 
 type Katex = typeof import("katex").default;
@@ -360,7 +371,7 @@ function Inline({ nodes, interactive = true, standalone = false }: { nodes: Inli
         });
         return <span key={key}>{images === null ? words(node.value) : images.split(node.value).map((piece, i) => typeof piece === "string"
           ? <Fragment key={i}>{words(piece)}</Fragment>
-          : <ImageChip key={i} mention={piece} onOpen={interactive ? images.open : undefined} />)}</span>;
+          : <ImageChip key={i} mention={piece} src={images.src(piece)} onOpen={interactive ? images.open : undefined} />)}</span>;
       }
       case "code": {
         const file = fileUriPath(node.value);
@@ -515,7 +526,7 @@ function CodeBlock({ language, value, state }: { language: string; value: string
       </div>
       {copyFailed && <p className="markdown-code-error m-0 pt-[var(--space-2)] px-[var(--space-3)] text-danger-text text-xs select-none" role="alert">{t("Couldn't copy. Select the text and copy it manually.")}</p>}
       {images !== null && named.some((piece) => typeof piece !== "string")
-        ? <pre className="hl-code"><code>{named.map((piece, index) => typeof piece === "string" ? <Fragment key={index}>{linkFilePaths(piece, plain ? open : null)}</Fragment> : <ImageChip key={index} mention={piece} onOpen={images.open} />)}</code></pre>
+        ? <pre className="hl-code"><code>{named.map((piece, index) => typeof piece === "string" ? <Fragment key={index}>{linkFilePaths(piece, plain ? open : null)}</Fragment> : <ImageChip key={index} mention={piece} src={images.src(piece)} onOpen={images.open} />)}</code></pre>
         : diagram ? <DiagramCode code={shown} open={plain ? open : null} /> : <HighlightedCode code={shown} language={grammar} limit={CHAT_HIGHLIGHT_LIMIT} open={plain ? open : null} />}
       {folded && tail.findable && <span ref={tail.ref} className="markdown-code-tail block">{typed(value.slice(fold.head.length))}</span>}
       {fold !== null && (

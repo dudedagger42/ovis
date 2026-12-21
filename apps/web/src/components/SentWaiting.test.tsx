@@ -76,7 +76,9 @@ describe("SentWaitingList", () => {
     const waiting = wrap(createElement(SentWaitingList, { sends: [{ ...send, text }] }));
     const turn: ConversationTurn = { role: "user", ts: null, parts: [{ kind: "text", text }] };
     const sent = wrap(createElement(Turn, { paneId: "p1", turn, rowKey: "turn:1", live: false, waiting: false, showThinking: false }));
-    const labels = (markup: string, kind: string) => [...markup.matchAll(new RegExp(`class="${kind}\\b[^"]*"[^>]*>([^<]*)<`, "gu"))].map((match) => match[1]);
+    const labels = (markup: string, kind: string) => kind === "markdown-image-chip"
+      ? [...markup.matchAll(/<(?:span|button)\b(?=[^>]*markdown-image-chip)[^>]*aria-label="([^"]*)"/gu)].map((match) => match[1])
+      : [...markup.matchAll(/class="chat-user-image-number\b[^"]*"[^>]*>([^<]*)</gu)].map((match) => match[1]);
     for (const kind of ["markdown-image-chip", "chat-user-image-number"]) expect(labels(sent, kind)).toEqual(labels(waiting, kind));
     expect(labels(sent, "markdown-image-chip")).toEqual(["[Image #1]", "[Image #2]", "[Image #3]"]);
   });
@@ -90,8 +92,9 @@ describe("SentWaitingList", () => {
     };
     const markup = draw(`${imageMention(shot)}why is @src/app.ts this wide?`);
     expect(markup).toMatch(/<img[^>]* src="blob:/u);
-    expect(markup).toMatch(/class="chat-user-image-number\b[^"]*">\[Image #1\]</u);
-    expect(textWithoutTags(markup)).toBe("[Image #1][Image #1] why is @src/app.ts this wide?");
+    expect(markup).toMatch(/class="chat-user-image-number\b[^"]*">#1</u);
+    expect(markup).toContain('aria-label="[Image #1]"');
+    expect(textWithoutTags(markup)).toBe("#1#1 why is @src/app.ts this wide?");
     const only = draw(imageMention(shot));
     expect(only).toContain("chat-user-image-number");
     expect(only).not.toContain("chat-bubble");
