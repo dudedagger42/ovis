@@ -58,7 +58,7 @@ export interface ComposerSendsDeps {
   stillOpenNote: (open: { pane: string; agent: string; command: string; named: boolean; history: string | undefined }) => string;
   stillOpenNotedRef: MutableRefObject<boolean>;
   stillOpenRef: MutableRefObject<{ pane: string; agent: string; command: string; named: boolean; history: string | undefined } | null>;
-  submitComposerMessage: (text: string, delivery: SubmitDelivery, clearDraft?: string, sendAnyway?: boolean, pendingId?: string, resendGeneration?: number, agentOnly?: boolean, holdOnly?: boolean, commandKey?: string, selection?: SubmitSelection, withheld?: "send" | "take_back") => Promise<SubmitResult> | null;
+  submitComposerMessage: (text: string, delivery: SubmitDelivery, clearDraft?: string, sendAnyway?: boolean, pendingId?: string, resendGeneration?: number, agentOnly?: boolean, holdOnly?: boolean, commandKey?: string, selection?: SubmitSelection, withheld?: "send" | "take_back", extra?: { overHeld?: boolean; tappedAt?: number }) => Promise<SubmitResult> | null;
   submitRetention: PaneSubmitRetention | null;
   t: Translate;
 }
@@ -214,7 +214,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       const selection = selected ? { expectedTarget, current, openCode: agent === "opencode" } : undefined;
       // `overHeld`: the user chose to discard the held input, which goes once this is accepted; `tappedAt`: the wait for a
       // connection is counted from the click, not from the end of the wait for the herdr's name
-      const extra = clicked?.overHeld || clicked?.waited ? [undefined, { overHeld: clicked.overHeld === true, ...(clicked.waited ? { tappedAt: clicked.wall } : {}) }] as const : [] as const;
+      const extra: [withheld?: undefined, options?: { overHeld?: boolean; tappedAt?: number }] = clicked?.overHeld || clicked?.waited ? [undefined, { overHeld: clicked.overHeld === true, ...(clicked.waited ? { tappedAt: clicked.wall } : {}) }] : [];
       const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection, ...extra);
       // The bubble shows as sent the moment the frame leaves, before the PC's receipt (about a second on Windows, with its
       // checks of the agent's box): the receipt settles it, and a refusal, a queued or an unconfirmed message takes it back.

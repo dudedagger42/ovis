@@ -192,3 +192,17 @@ it("gives a Take it back that timed out on an unnamed herdr no Send anyway", asy
   expect(shownNote()).toBe(unnamed.note);
   expect(action("Send anyway")).toBeUndefined();
 });
+
+it("gives a Take it back refused over held input no Discard held input and send, which would send the box", async () => {
+  const withheld = { note: "Not sent: Enter was withheld.", withheld: "hello agent" };
+  const held = { note: "Not sent: send or discard the held input first.", held: true as const };
+  const discarded: string[] = [];
+  let count = 0;
+  await page.render(<Composer {...props(null, withheld)} onSend={() => ++count === 1 ? withheld : held} onDiscardHeld={() => discarded.push("held")} />);
+  await send("hello agent");
+  await act(async () => { action("Take it back")?.click(); });
+  expect(count).toBe(2);
+  expect(shownNote()).toBe(held.note);
+  expect(action("Discard held input and send")).toBeUndefined();
+  expect(discarded).toEqual([]);
+});

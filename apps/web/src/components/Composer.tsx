@@ -846,8 +846,8 @@ export function Composer({
     const settle = (result: boolean | string | DraftRefusal): void => {
       if (!mounted.current) return;
       if (!sent) withheldDraft.current = null;
-      // Send anyway would send what the box holds, not what was asked for here
-      if (typeof result === "object" && "unnamed" in result) result = result.note;
+      // Send anyway, and Discard held input and send, would send what the box holds, not what was asked for here
+      if (typeof result === "object" && ("unnamed" in result || (draft === undefined && "held" in result))) result = result.note;
       if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;

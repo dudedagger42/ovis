@@ -16,6 +16,6 @@ it("lets a send that will discard the held input past it, and hands the click's 
   const send = (extra?: { overHeld?: boolean; tappedAt?: number }) => submit("hi", "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, undefined, extra);
   void send();
   expect(sent).toEqual([]);
-  send({ overHeld: true, tappedAt: 123 });
+  void send({ overHeld: true, tappedAt: 123 });
   expect(sent.map((args) => args[15])).toEqual([123]);
 });
