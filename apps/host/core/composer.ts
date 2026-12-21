@@ -326,6 +326,9 @@ const CODEX_ENTER_EARLY_MS = 100;
     against 0.179), and herdr may add a space after a trailing mention: a placeholder's count may differ by this much */
 const CODEX_PASTE_COUNT_SLACK = 2;
 const squash = (text: string): string => text.replace(/\s+/g, "");
+const IMAGE_MENTION = /@\S+\.(?:png|jpe?g|gif|webp)\b/giu;
+/** as codexBoxText reads it: without its space */
+const IMAGE_PLACEHOLDER = /\[Image#\d+\]/gu;
 
 /**
  * Everything in Codex's composer, without its whitespace (wrapping moves it): the `›` row and every row under it, up to
@@ -357,6 +360,12 @@ export async function codexBoxHolds(paneId: string, message: string): Promise<"m
   const shown = codexBoxText(screen.rows.map((row) => row.text));
   if (shown === null) return "other";
   if (shown === squash(message)) return "mine";
+  // Codex draws a pasted image path as `[Image #N]`, never the path: as many placeholders as the message has image mentions,
+  // and the rest of the box all of the message's other words
+  const mentions = message.match(IMAGE_MENTION)?.length ?? 0;
+  if (mentions > 0 && mentions === (shown.match(IMAGE_PLACEHOLDER)?.length ?? 0)) {
+    return shown.replace(IMAGE_PLACEHOLDER, "") === squash(message.replace(IMAGE_MENTION, " ")) ? "mine" : "other";
+  }
   const pasted = /^\[PastedContent(\d+)chars\](?:#\d+)?$/.exec(shown);
   return pasted !== null && Math.abs(Number(pasted[1]) - Array.from(message).length) <= CODEX_PASTE_COUNT_SLACK ? "mine" : "other";
 }

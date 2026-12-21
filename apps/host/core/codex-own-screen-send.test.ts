@@ -303,3 +303,18 @@ it("leaves the Enter check off where it is not asked for (not Windows)", async (
   expect(await off("w:p1", longMessage, longMessage, Date.now()).catch((error: unknown) => error)).toBeUndefined();
   expect(enters()).toEqual([]);
 });
+
+it("leaves a Codex box holding another draft under an [Image #1] alone, and answers ok", async () => {
+  const message = "@C:\\Users\\me\\Desktop\\Claude\\.ovis\\paste-20261220-101010-0123abcd.png see prompt";
+  // another draft's words under an image: not this message, so no Enter is pressed and nothing is refused
+  pasting("[Image #1] something else typed here", () => false);
+  expect(await submit()("w:p1", message, message, Date.now()).catch((error: unknown) => error)).toBeUndefined();
+  expect(enters()).toEqual([]);
+});
+
+it("presses Enter again when Codex swallowed it and its box shows the pasted image as [Image #1] with the words", async () => {
+  const message = "@C:\\Users\\me\\Desktop\\Claude\\.ovis\\paste-20261220-101010-0123abcd.png see prompt";
+  pasting("[Image #1] see prompt", (pressed) => pressed === 1);
+  expect(await submit()("w:p1", message, message, Date.now()).catch((error: unknown) => error)).toBeUndefined();
+  expect(enters()).toHaveLength(1);
+});
