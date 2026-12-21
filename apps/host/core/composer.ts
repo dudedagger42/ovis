@@ -326,7 +326,7 @@ const CODEX_ENTER_EARLY_MS = 100;
     against 0.179), and herdr may add a space after a trailing mention: a placeholder's count may differ by this much */
 const CODEX_PASTE_COUNT_SLACK = 2;
 const squash = (text: string): string => text.replace(/\s+/g, "");
-const IMAGE_MENTION = /@\S+\.(?:png|jpe?g|gif|webp)\b/giu;
+export const IMAGE_MENTION = /@\S+\.(?:png|jpe?g|gif|webp)\b/giu;
 /** as codexBoxText reads it: without its space */
 const IMAGE_PLACEHOLDER = /\[Image#\d+\]/gu;
 

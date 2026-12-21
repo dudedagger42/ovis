@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { HerdrError } from "../herdr/client.ts";
-import { codexBoxHolds, createSubmitText } from "./composer.ts";
+import { codexBoxHolds, createSubmitText, IMAGE_MENTION } from "./composer.ts";
 
 /**
  * A Chat send to a Codex pane with one of Codex's own screens up (recorded: apps/web/src/lib/fixtures-input-rows/codex,
@@ -317,4 +317,24 @@ it("presses Enter again when Codex swallowed it and its box shows the pasted ima
   pasting("[Image #1] see prompt", (pressed) => pressed === 1);
   expect(await submit()("w:p1", message, message, Date.now()).catch((error: unknown) => error)).toBeUndefined();
   expect(enters()).toHaveLength(1);
+});
+
+const IMG = "@C:\\Users\\me\\Desktop\\Claude\\.ovis\\paste-20261220-101010-0123abcd.png";
+it("reads image mentions only as Windows or POSIX image paths", () => {
+  expect("see @C:\\a\\x.png and @/tmp/p/y.JPG".match(IMAGE_MENTION)).toEqual(["@C:\\a\\x.png", "@/tmp/p/y.JPG"]);
+  expect("no image here\nsecond  line".match(IMAGE_MENTION)).toBeNull();
+  expect(`${IMG} words`.match(IMAGE_MENTION)).toEqual([IMG]);
+});
+it("does not take another draft for this message: a message with doubled spaces and no image, a short-prefix box, a message of images alone", async () => {
+  const multi = "first  line   with  doubled spaces";
+  pasting("[Image #1] foo", () => false);
+  expect(await submit()("w:p1", multi, multi, Date.now()).catch((error: unknown) => error)).toBeUndefined();
+  expect(enters()).toEqual([]);
+  const long = `${IMG} ${"a long sentence about nothing ".repeat(3)}`;
+  pasting("[Image #1] a", () => false);
+  expect(await submit()("w:p1", long, long, Date.now()).catch((error: unknown) => error)).toBeUndefined();
+  expect(enters()).toEqual([]);
+  pasting("[Image #1] words of someone else", () => false);
+  expect(await submit()("w:p1", IMG, IMG, Date.now()).catch((error: unknown) => error)).toBeUndefined();
+  expect(enters()).toEqual([]);
 });
