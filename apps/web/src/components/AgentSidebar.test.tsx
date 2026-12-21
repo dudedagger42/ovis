@@ -188,9 +188,9 @@ describe("AgentSidebar phone sheet live row", () => {
   });
 
   describe("the agent's rename", () => {
-    const renameView = (props: { watching?: boolean; arrange?: boolean } = {}) => <SettingsProvider>
+    const renameView = (props: { watching?: boolean; arrange?: boolean; paneName?: boolean } = {}) => <SettingsProvider>
       <AgentSidebar machines={roster()} selectedMachineId="local" selectedPaneId={null} watching={props.watching ?? false} stateWord={(machine) => machine.state} onSelect={() => {}}
-        appLayout={() => ({ rename: true, split: true, move: true, arrange: props.arrange ?? true, worktrees: true })} />
+        appLayout={() => ({ rename: true, split: true, move: true, arrange: props.arrange ?? true, worktrees: true, ...(props.paneName ? { paneName: true } : {}) })} />
     </SettingsProvider>;
     const titleOf = () => label(rowOf(paneId).querySelector(".agent-row")!);
 

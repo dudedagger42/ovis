@@ -316,6 +316,11 @@ export interface HerdrCoreLayout {
   move: boolean;
   arrange: boolean;
   worktrees: boolean;
+  /**
+   * a pane's name: a label of its own that no Herdr app's layout touches, so it is offered where the app arranges the
+   * rest too. Absent from a bridge that does not say it.
+   */
+  pane_name?: boolean;
 }
 export const HC_OTHER_WORKSPACE_ID = "hc-other";
 /**

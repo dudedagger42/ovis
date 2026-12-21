@@ -544,7 +544,7 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
   const structuralRows = useMemo(() => new Map(ownMenu.allRows.map((row) => [sidebarPinKey(row.machine.id, row.entry.pane.pane_id), row])), [ownMenu.allRows]);
   const machines = useOptimisticMachines(useRosterMachines(structure, structuralRows.size > 0));
   const [renaming, setRenaming] = useState<AgentRow | null>(null);
-  const canRename = (row: AgentRow): boolean => !watching && row.machine.view_only !== true && machineOnline(row.machine) && appLayout?.(row.machine.id).arrange !== false;
+  const canRename = (row: AgentRow): boolean => !watching && row.machine.view_only !== true && machineOnline(row.machine) && (appLayout === undefined || appLayout(row.machine.id).arrange || appLayout(row.machine.id).paneName === true);
   const renameRow = (row: AgentRow, label: string): Promise<void> => {
     const { machine, entry } = row;
     const key = paneLabelKey(machine.id, entry.pane.pane_id);

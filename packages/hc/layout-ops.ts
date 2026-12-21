@@ -376,6 +376,11 @@ export class LayoutStore {
     return (await this.ownSnapshot()).shown;
   }
 
+  /** The snapshot as shown, whoever arranges the core: for a call that only labels one terminal. */
+  async listedPanes(): Promise<SessionSnapshot> {
+    return (await this.options.snapshot()).shown;
+  }
+
   async label(addresses: string[], labels: Record<string, string>): Promise<void> {
     await Promise.all(addresses.map((address) => this.hc.call("terminal.label", { terminal: address, labels })));
   }
@@ -543,7 +548,8 @@ export class LayoutStore {
   /** Labels a name (renamePlan). Other terminals holds terminals no workspace made: it has no name to change. */
   async rename(target: RenameTarget): Promise<void> {
     if ("workspace" in target && target.workspace === OTHER_WORKSPACE_ID) throw new AdapterError("unsupported", "Other terminals holds terminals no workspace made: it has no name to change");
-    const plan = renamePlan(await this.ownLayout(), target);
+    // a pane's name is a label of its own: the Herdr app that arranges the rest does not own it
+    const plan = renamePlan("pane" in target ? await this.listedPanes() : await this.ownLayout(), target);
     await this.label(plan.addresses, plan.labels);
   }
 

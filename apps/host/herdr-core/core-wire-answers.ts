@@ -586,7 +586,7 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       // a checkout opens as a workspace Ovis places: only where Ovis keeps the layout
       // hc's `restore_screen` is set in this PC's own settings file (runtime.ts coreRestoreScreen)
       const restoreScreen = !options.otherMachine && (platform === "linux" || platform === "darwin");
-      return { version: hello.version, protocol: HERDR_PROTOCOL, capabilities: { direct_terminal_attach: true, runtime: "herdr-core", layout: { rename: own, split: arrange, move: own, arrange, worktrees: own && !options.otherMachine }, ...(restoreScreen ? { restore_screen: true } : {}) } };
+      return { version: hello.version, protocol: HERDR_PROTOCOL, capabilities: { direct_terminal_attach: true, runtime: "herdr-core", layout: { rename: own, split: arrange, move: own, arrange, worktrees: own && !options.otherMachine, pane_name: true }, ...(restoreScreen ? { restore_screen: true } : {}) } };
     },
     async "session.snapshot"() {
       const { shown, terminals, processInfos } = await read();
