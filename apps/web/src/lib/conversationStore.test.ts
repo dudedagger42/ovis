@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { fetchPaneConversation, paneSessionsMoving, peekPaneConversation, restorePaneConversation } from "./api.ts";
+import { fetchPaneConversation, paneSessionsMoving, peekPaneConversation, prefetchPaneConversation, restorePaneConversation } from "./api.ts";
 import { accountSessionChanged, setSessionReader, clearRefreshing, isRefreshing, leavePane, loadStoredConversation, markReadFailed, markRefreshing, purgeConversationStore, resetConversationStore, setStoreClock, setStoreOpenMs, storeConversationAnswer, STORED_FORMAT, STORED_PANES_KEPT, STORE_WRITE_MS } from "./conversationStore.ts";
 import { observePaneSessions, paneKey, paneScopesMoving, settledSession, paneSessionEvents, sessionNow } from "./liveSessions.ts";
 import { conversationUrl } from "../../../../packages/sdk/session-requests.ts";
@@ -282,6 +282,51 @@ describe("work in flight at a purge, and pages with no sure owner", () => {
     expect(await loading).toBeUndefined();
     expect(await restoring).toBeUndefined();
     expect(peekPaneConversation("load", "local", 10)).toBeUndefined();
+  });
+
+  it("a queued page being restored at the purge does not come back", async () => {
+    fakeIndexedDb();
+    observe("life1", ["queued", "s1"]);
+    const page = { ...entry(paneKey("queued", "local"), settledSession(paneKey("queued", "local"))!), url: url("queued") };
+    storeConversationAnswer(page);
+    storeConversationAnswer(page); // within STORE_WRITE_MS: it waits in memory
+    const restoring = restorePaneConversation("queued", "local", 10);
+    purgeConversationStore();
+    expect(await restoring).toBeUndefined();
+    expect(peekPaneConversation("queued", "local", 10)).toBeUndefined();
+  });
+
+  it("a write queued at the purge does not land in the next sign-in's store", async () => {
+    const { stores } = fakeIndexedDb();
+    let session: AccountSession | undefined = signedIn("a", "one");
+    setSessionReader(async () => session);
+    await accountSessionChanged();
+    storeConversationAnswer(entry("before", "s"));
+    session = signedIn("b", "two");
+    await accountSessionChanged();
+    storeConversationAnswer(entry("after", "s"));
+    await settle();
+    expect([...stores.get("answers")!.keys()]).toEqual(["local/after"]);
+  });
+
+  it("a press read answered before the purge is not handed out after it", async () => {
+    observe("life1", ["pressed", "s1"]);
+    let sent = 0;
+    globalThis.fetch = (() => { sent++; return Promise.resolve(Response.json(body(`h${sent}`), { headers: { etag: `"h${sent}"` } })); }) as unknown as typeof fetch;
+    prefetchPaneConversation("pressed", "local", 10);
+    await settle();
+    purgeConversationStore();
+    expect((await fetchPaneConversation("pressed", "local", { prompts: 10 })).history_id).toBe("h2");
+  });
+
+  it("a pane that can have no stored page sends its read at once", async () => {
+    fakeIndexedDb();
+    observePaneSessions([{ id: "local", snapshot: { panes: [{ pane_id: "atonce", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value: "s1" } }] } }], paneSessionEvents());
+    let sent = 0;
+    globalThis.fetch = (() => { sent++; return Promise.resolve(Response.json(body("h1"))); }) as unknown as typeof fetch;
+    const reading = fetchPaneConversation("atonce", "local", { prompts: 10 });
+    expect(sent).toBe(1);
+    await reading;
   });
 
   it("a network read begun before the purge refills neither cache, even once another sign-in lifted it", async () => {

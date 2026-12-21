@@ -109,9 +109,8 @@ let clock: () => number = () => Date.now();
 export function setStoreClock(now: () => number): void { clock = now; }
 
 async function write(answers: StoredAnswer[]): Promise<void> {
-  const began = purges;
   const db = await open();
-  if (db === null || answers.length === 0 || purged || began !== purges) return;
+  if (db === null || answers.length === 0 || purged) return;
   try {
     const transaction = db.transaction(["answers", "meta"], "readwrite");
     const completed = done(transaction);

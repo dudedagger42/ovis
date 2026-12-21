@@ -331,7 +331,8 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   const read = ++newestReads;
   if (polled) lastNewestRead.set(url, read);
   if (plain !== undefined) lastNewestRead.set(plain, read);
-  if (polled && !page.unstored && !conversationAnswers.has(url) && session !== undefined) await storedWithin(url, pane);
+  // only a pane that can have a stored copy waits for one: any other sends its request at once
+  if (polled && !page.unstored && !conversationAnswers.has(url) && storableSession(pane) !== undefined) await storedWithin(url, pane);
   const known = polled ? currentAnswer(url, pane) : undefined;
   const { response, body } = await withChatReadDeadline(async (signal) => {
     const response = await host.panes.readPage(url, { signal, historyId: page.history_id, etag: known?.etag });
