@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexOpenRollout, codexTranscriptPath, spawnedThread } from "./codex.ts";
+import { codexOpenRollout, codexTranscriptPath, spawnedFrom, spawnedThread } from "./codex.ts";
 import { codexDisplayProcess, codexDisplayRollout } from "./codex-display.ts";
 import { watchCodexResume } from "./codex-resume-hint.ts";
 import { resumeReport } from "../resume-report.ts";
@@ -863,6 +863,20 @@ it("does not search the Restart Manager again on every read for a Windows pane w
   }
 });
 
+it("takes spawned threads for a conversation's own helpers only when they descend from it", () => {
+  const write = (name: string, meta: object) => { const file = join(home, `${name}.jsonl`); writeFileSync(file, JSON.stringify({ type: "session_meta", payload: meta }) + "\n{}\n"); return file; };
+  const main = write("main", { id: "m", thread_source: "user" });
+  const child = write("child", { id: "c", parent_thread_id: "m", thread_source: "subagent" });
+  const grandchild = write("grandchild", { id: "g", parent_thread_id: "c", thread_source: "subagent" });
+  const stranger = write("stranger", { id: "s", parent_thread_id: "elsewhere", thread_source: "subagent" });
+  const orphan = write("orphan", { id: "o", parent_thread_id: "gone", thread_source: "subagent" });
+  expect(spawnedFrom(main, [child, grandchild])).toBe(true);
+  expect(spawnedFrom(main, [grandchild])).toBe(false);
+  expect(spawnedFrom(main, [child, stranger])).toBe(false);
+  expect(spawnedFrom(main, [child, orphan])).toBe(false);
+  expect(spawnedFrom(join(home, "missing.jsonl"), [child])).toBe(false);
+});
+
 it("tells the threads a Codex spawned from the one its terminal shows by the first record", () => {
   const write = (name: string, meta: object) => { const file = join(home, `${name}.jsonl`); writeFileSync(file, JSON.stringify({ type: "session_meta", payload: meta }) + "\n{}\n"); return file; };
   expect(spawnedThread(write("user", { id: "a", thread_source: "user", source: "cli" }))).toBe(false);
@@ -878,16 +892,18 @@ it("tells the threads a Codex spawned from the one its terminal shows by the fir
 });
 
 it.each([
-  ["the screen shows it", `OpenAI Codex (v0.179.0)\n\n› Show the notes\n\n• ${answer}\n\n› `, "inferred"],
-  ["the screen shows another thread", "OpenAI Codex (v0.179.0)\n\n› hi\n\n• Something a spawned thread said, which this thread never did.\n\n› ", null],
-] as const)("binds the thread a Windows Codex holds beside its spawned threads only when %s", async (_name, shown, how) => {
+  ["the screen shows it", `OpenAI Codex (v0.179.0)\n\n› Show the notes\n\n• ${answer}\n\n› `, null, "inferred"],
+  ["the screen shows another thread", "OpenAI Codex (v0.179.0)\n\n› hi\n\n• Something a spawned thread said, which this thread never did.\n\n› ", null, null],
+  ["its helper threads are all it holds besides, whatever the screen shows", "OpenAI Codex (v0.179.0)\n\n• a long table\n\n› ok so where", thread, "held"],
+  ["a spawned thread of another conversation is held too", "OpenAI Codex (v0.179.0)\n\n• a long table\n\n› ok so where", "01a0c7a1-56d9-7e20-9f08-aaaaaaaaaaaa", null],
+] as const)("binds the thread a Windows Codex holds beside its spawned threads only when %s", async (_name, shown, parentThread, how) => {
   const dated = join(home, "sessions", "2026", "12", "02");
   mkdirSync(dated, { recursive: true });
   const mine = join(dated, `rollout-2026-12-02T22-32-49-${thread}.jsonl`);
   writeFileSync(mine, fs.readFileSync(path));
   const child = "01a0c7a1-56d9-7e20-9f08-f7a2d973bc03";
   const spawned = join(dated, `rollout-2026-12-02T22-40-00-${child}.jsonl`);
-  writeFileSync(spawned, [{ type: "session_meta", payload: { id: child, cwd: root, thread_source: "subagent" } },
+  writeFileSync(spawned, [{ type: "session_meta", payload: { id: child, cwd: root, thread_source: "subagent", ...(parentThread === null ? {} : { parent_thread_id: parentThread }) } },
     { type: "event_msg", payload: { type: "agent_message", message: "Something a spawned thread said, which this thread never did." } }].map((entry) => JSON.stringify(entry)).join("\n"));
   const launcher = { pid: 1003, name: "node.exe", argv: ["node.exe", "codex.js"] };
   const rows = [

@@ -96,6 +96,20 @@ describe("codexTerminalMessages", () => {
     ]);
   });
 
+  it("never labels the tail of a long reply, a table and headings under a prompt, as the user's words, draft in the box or not", () => {
+    const text = [
+      "› Summarise the unit tests", "",
+      "  ## Results", "", "  | suite | passed |", "  |-------|--------|", "  | host  | 8      |", "  | web   | 12     |", "",
+      "  All eight automated unit tests passed.", "",
+      "──────────", "› ok so where", "──────────", "  GPT-6.3-Astra medium · folder", "  ← for agents · ? for shortcuts",
+    ].join("\n");
+    const messages = codexTerminalMessages(text);
+    expect(messages[0]).toEqual({ role: "user", text: "Summarise the unit tests" });
+    expect(messages.slice(1).every((message) => message.role !== "user")).toBe(true);
+    expect(messages.slice(1).map((message) => message.text).join("\n")).toContain("| host  | 8      |");
+    expect(messages.some((message) => message.text.includes("ok so where"))).toBe(false);
+  });
+
   it("does not show a highlighted slash command as a sent message", () => {
     const text = "› Hello\n• Hi!\n\n› /model  choose what model and\n          reasoning effort to use\n\n› /mo\n\n  GPT-6.1-Sol default · folder";
     expect(codexTerminalMessages(text)).toEqual([{ role: "user", text: "Hello" }, { role: "agent", text: "Hi!" }]);

@@ -91,7 +91,12 @@ export function codexTerminalMessages(text: string): CodexTerminalMessage[] {
       current = { role: row.startsWith("•") ? "agent" : "user", text: row.slice(2) };
       messages.push(current);
     } else if (current && (!row || row.startsWith("  "))) {
-      current.text += "\n" + row.slice(2);
+      // What follows a blank row under a prompt may be the reply's tail (a long reply scrolled past its marker, a streaming one) as
+      // well as a second paragraph of the prompt: not told apart, it is the terminal's, never the user's words
+      if (row && current.role === "user" && current.text.endsWith("\n")) {
+        current = { role: "terminal", text: row.slice(2) };
+        messages.push(current);
+      } else current.text += "\n" + row.slice(2);
     } else {
       current = undefined;
     }

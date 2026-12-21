@@ -1108,35 +1108,64 @@ const readsInFlight = new Map<string, Promise<{ found: CodexTranscript | null; p
  */
 const WARM_HELD_MS = 5000;
 
-const spawnedAnswers = new Map<string, boolean>();
+type ThreadMeta = { id: string | null; parent: string | null; spawned: boolean };
+const threadMetas = new Map<string, ThreadMeta>();
 /**
- * Whether a rollout is a thread a Codex spawned for its own work (a sub-agent: `thread_source` "subagent" in its first record),
- * which that Codex holds open beside the conversation its terminal shows. Never one a terminal shows as its own; a file whose
- * first record is not read in full, or says otherwise, is not one.
+ * What a rollout's first record says of its thread: its id, the thread that spawned it and whether it is a thread a Codex
+ * spawned for its own work (a sub-agent: `thread_source` "subagent"). Null while that record is not written in full (or is over
+ * 256 KB): it is asked again, never taken as "not spawned".
  */
-export function spawnedThread(path: string): boolean {
-  const known = spawnedAnswers.get(path);
+function threadMeta(path: string): ThreadMeta | null {
+  const known = threadMetas.get(path);
   if (known !== undefined) return known;
-  let answer = false;
-  let whole = false;
+  let meta: ThreadMeta;
   try {
     const fd = openSync(path, "r");
     try {
       const chunk = Buffer.alloc(256 * 1024);
       const text = chunk.subarray(0, readSync(fd, chunk, 0, chunk.length, 0)).toString("utf8");
       const end = text.indexOf("\n");
-      if (end > 0) {
-        whole = true;
-        const meta = (JSON.parse(text.slice(0, end)) as { payload?: { thread_source?: unknown; source?: unknown } }).payload;
-        answer = meta?.thread_source === "subagent" || (typeof meta?.source === "object" && meta.source !== null && "subagent" in meta.source);
-      }
+      if (end <= 0) return null;
+      const payload = (JSON.parse(text.slice(0, end)) as { payload?: { id?: unknown; parent_thread_id?: unknown; thread_source?: unknown; source?: unknown } }).payload;
+      meta = {
+        id: typeof payload?.id === "string" ? payload.id : null,
+        parent: typeof payload?.parent_thread_id === "string" ? payload.parent_thread_id : null,
+        spawned: payload?.thread_source === "subagent" || (typeof payload?.source === "object" && payload.source !== null && "subagent" in payload.source),
+      };
     } finally { closeSync(fd); }
-  } catch { return false; }
-  // a first record not written yet, or too long to read whole, says nothing: it is asked again
-  if (!whole) return false;
-  spawnedAnswers.set(path, answer);
-  if (spawnedAnswers.size > 2048) spawnedAnswers.delete(spawnedAnswers.keys().next().value!);
-  return answer;
+  } catch { return null; }
+  threadMetas.set(path, meta);
+  if (threadMetas.size > 2048) threadMetas.delete(threadMetas.keys().next().value!);
+  return meta;
+}
+
+/** Whether a rollout is a thread a Codex spawned for its own work, which that Codex holds open beside the conversation its terminal shows. */
+export function spawnedThread(path: string): boolean {
+  return threadMeta(path)?.spawned === true;
+}
+
+/**
+ * Whether every one of `spawned` descends from the thread of `main` by the threads that spawned them (each named by the next's
+ * first record): then they are that conversation's own helpers, and holding them says nothing against `main` being what the
+ * terminal shows. Accepted edge: a terminal that moved to one of them (/agent) shows that thread's history, not the parent's.
+ */
+export function spawnedFrom(main: string, spawned: readonly string[]): boolean {
+  const root = threadMeta(main)?.id;
+  if (root === null || root === undefined) return false;
+  const parents = new Map<string, string | null>();
+  for (const path of spawned) {
+    const meta = threadMeta(path);
+    if (meta?.id == null) return false;
+    parents.set(meta.id, meta.parent);
+  }
+  return [...parents.keys()].every((id) => {
+    let at: string | null | undefined = id;
+    for (let hops = 0; at != null && hops <= parents.size; hops++) {
+      if (at === root) return true;
+      at = parents.get(at);
+    }
+    return false;
+  });
 }
 /**
  * A Windows pane the Restart Manager's search found nothing held for, or only conversations a shared app server holds: kept for
@@ -1146,7 +1175,7 @@ export function spawnedThread(path: string): boolean {
 const UNPROVED_MS = 30_000;
 const unprovedHeld = new Map<string, { processes: string; home: string; sig: string; at: number; among: string[] | null; serverPids: number[]; serverStarts: Map<number, number> }>();
 const WARM_HELD_PROOF_MS = 60_000;
-const warmHeld = new Map<string, { spawned: readonly string[]; proved: number; processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
+const warmHeld = new Map<string, { family: boolean; spawned: readonly string[]; proved: number; processes: string; home: string; name: string; id: string; path: string; pids: number[]; starts: Map<number, number>; sig: string; at: number }>();
 
 /**
  * Which of `among` the pane shows, by its screen: the conversations a server holds are all the screen may show, each
@@ -1210,8 +1239,8 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
         && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts, spawnedThread, warm.spawned));
       if (still && (await codexProcessesOf(paneId)).key === processes) {
         if (!fresh) warm.at = Date.now();
-        // beside threads its Codex spawned the terminal may show one of those: the screen must show this one
-        if (warm.spawned.length > 0) return inferredAmong(paneId, [warm.path], home, async () => [warm.path]);
+        // beside threads that are not its own helpers the screen must show this one
+        if (warm.spawned.length > 0 && !warm.family) return inferredAmong(paneId, [warm.path], home, async () => [warm.path]);
         proofs?.set(warm.path, warm.id);
         return { path: warm.path, how: "held" };
       }
@@ -1227,9 +1256,9 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     if (held !== null && path !== null && (await codexProcessesOf(paneId)).key === processes) {
       unprovedHeld.delete(paneId);
       warmHeld.delete(paneId);
-      warmHeld.set(paneId, { spawned: held.spawned ?? [], proved: Date.now(), processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
+      warmHeld.set(paneId, { family: held.spawned === undefined || spawnedFrom(held.name, held.spawned), spawned: held.spawned ?? [], proved: Date.now(), processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
       if (warmHeld.size > 64) warmHeld.delete(warmHeld.keys().next().value!);
-      if (held.spawned !== undefined) return inferredAmong(paneId, [path], home, async () => [path]);
+      if (held.spawned !== undefined && !spawnedFrom(held.name, held.spawned)) return inferredAmong(paneId, [path], home, async () => [path]);
       proofs?.set(path, held.id);
       return { path, how: "held" };
     }
