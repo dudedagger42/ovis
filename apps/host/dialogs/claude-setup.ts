@@ -48,7 +48,7 @@ function rowsFrom(lines: string[], from: number, numbered: boolean): { labels: s
 }
 
 export function parseClaudeSetup(screen: string): ParsedPrompt | null {
-  const lines = screen.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "").split(/\r?\n/);
+  const lines = Bun.stripANSI(screen).split(/\r?\n/);
   const last = lines.map(cleanLine).filter(Boolean).at(-1) ?? "";
   const theme = lines.findIndex((line) => /^Choose the text style\b/i.test(cleanLine(line)));
   if (theme >= 0 && CLAUDE_SETUP_THEME_HINT_RE.test(last)) {
