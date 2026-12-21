@@ -27,7 +27,7 @@ import { tally, usageCounters, type UsageCounters } from "./usageCounters.ts";
  * so a pane ID a new herdr gave out again keeps no lens picked or settled for the last one's pane.
  */
 export function lensOwner(machineId: string, paneId: string): string {
-  const lifetime = paneLifetimes.generation(machineId);
+  const lifetime = paneLifetimes.effective(machineId);
   const pane = paneStorageId(machineId, paneId);
   return typeof lifetime === "string" ? `${lifetime}\u0000${pane}` : pane;
 }

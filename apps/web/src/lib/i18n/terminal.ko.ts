@@ -54,6 +54,7 @@ export const TERMINAL_KO: Record<string, string> = {
   "herdr could not restore this pane": "herdr가 이 패널을 복원하지 못했습니다",
   "Select a pane to open its terminal": "터미널을 열 패널을 선택하세요",
   "herdr could not be started on the server, so this terminal cannot attach. Put herdr on the server's PATH or set OVIS_HERDR_BIN to its full path.": "서버에서 herdr를 실행할 수 없어 이 터미널을 연결할 수 없습니다. 서버의 PATH에 herdr를 두거나 OVIS_HERDR_BIN에 전체 경로를 지정하세요.",
+  "Your unsent text was moved to Recover unsent text: open this pane's menu to get it back. It was not sent.": "보내지 않은 글을 '보내지 않은 글 복구'로 옮겼습니다. 이 창의 메뉴에서 되찾을 수 있습니다. 전송되지 않았습니다.",
   "Another app has this pane open. It connects here as soon as that app lets go.": "다른 앱이 이 창을 열고 있습니다. 그 앱이 놓으면 바로 여기에 연결됩니다.",
   "Open here": "여기서 열기",
   "Take this pane from another web app or terminal attach. That connection will close.": "다른 웹 앱이나 terminal attach에서 이 패널을 가져옵니다. 그쪽 연결은 종료됩니다.",

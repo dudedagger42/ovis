@@ -77,7 +77,7 @@ export class ComposerDraftStore {
     private schedule: (run: () => void, ms: number) => unknown = (run, ms) => setTimeout(run, ms),
     private lifetimeOf: (key: string) => string | null | undefined = (key) => {
       const pane = paneStateKey(key);
-      return pane ? paneLifetimes.generation(pane.machineId) : undefined;
+      return pane ? paneLifetimes.effective(pane.machineId) : undefined;
     },
   ) {}
   subscribe: {

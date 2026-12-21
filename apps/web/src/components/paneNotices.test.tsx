@@ -67,3 +67,13 @@ describe("the notice of an answer that may be left in the agent's input", () => 
     expect(items[0]).toMatchObject({ id: `${owner}:pending-copy`, priority: "notice", text: "Copy terminal text to this device?" });
   });
 });
+
+describe("the notice of a draft moved to Recover unsent text", () => {
+  it("names where the text went, on its own pane only, new for each move", () => {
+    const owner = paneStorageId("m1", "p1");
+    const [notice] = paneNoticeItems({ ...inputs(null), unsentMoved: 7 });
+    expect(notice).toMatchObject({ id: `${owner}:unsent-moved`, revision: "7", warning: true });
+    expect(String(notice!.text)).toContain("Recover unsent text");
+    expect(paneNoticeItems({ ...inputs(null), unsentMoved: null })).toEqual([]);
+  });
+});

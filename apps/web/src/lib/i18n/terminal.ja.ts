@@ -54,6 +54,7 @@ export const TERMINAL_JA: Record<string, string> = {
   "herdr could not restore this pane": "herdr はこのペインを復元できませんでした",
   "Select a pane to open its terminal": "ターミナルを開くペインを選択してください",
   "herdr could not be started on the server, so this terminal cannot attach. Put herdr on the server's PATH or set OVIS_HERDR_BIN to its full path.": "サーバーで herdr を起動できないため、このターミナルを接続できません。サーバーの PATH に herdr を置くか、OVIS_HERDR_BIN にフルパスを指定してください。",
+  "Your unsent text was moved to Recover unsent text: open this pane's menu to get it back. It was not sent.": "未送信のテキストは「未送信のテキストを復元」に移しました。このペインのメニューから取り戻せます。送信はされていません。",
   "Another app has this pane open. It connects here as soon as that app lets go.": "別のアプリがこのペインを開いています。そのアプリが離すとすぐにここへ接続します。",
   "Open here": "ここで開く",
   "Take this pane from another web app or terminal attach. That connection will close.": "ほかのウェブアプリや terminal attach からこのペインを引き継ぎます。その接続は終了します。",

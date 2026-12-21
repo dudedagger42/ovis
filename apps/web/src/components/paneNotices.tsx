@@ -1,4 +1,4 @@
-import { ArrowUp, ClipboardCheck, Clock, SquareTerminal, Trash2, TriangleAlert, Unplug } from "lucide-react";
+import { ArchiveRestore, ArrowUp, ClipboardCheck, Clock, SquareTerminal, Trash2, TriangleAlert, Unplug } from "lucide-react";
 import { pageAddress, reloadOnPlainClick } from "../lib/pageQuery.ts";
 import { draftIsEmpty, type InputDraft } from "../lib/draft.ts";
 import type { StillOpen } from "../lib/paneTerminalShared.ts";
@@ -70,11 +70,13 @@ export interface PaneNoticeInputs {
   showStillOpen: () => void;
   /** an answer refused after its text was typed into the agent (`owner`: the pane, paneStorageId; `at`: when) */
   answerLeft: { owner: string; at: number } | null;
+  /** a message draft of this pane moved to Recover unsent text (lib/paneLifetime.ts): when the newest was moved */
+  unsentMoved?: number | null;
   t: Translate;
 }
 
 /** The rows the chat lens docks over its composer in place of the terminal's banners. */
-export function paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere, held, outputError, ended, connected, draft, secretActive, sendDraft, discardDraft, clipboardNote, pendingCopy = null, stillOpen, showStillOpen, answerLeft, t }: PaneNoticeInputs): ComposerNoticeRow[] {
+export function paneNoticeItems({ paneId, machineId, observing, canTakeOver, onOpenHere, held, outputError, ended, connected, draft, secretActive, sendDraft, discardDraft, clipboardNote, pendingCopy = null, stillOpen, showStillOpen, answerLeft, unsentMoved = null, t }: PaneNoticeInputs): ComposerNoticeRow[] {
   const noticeItems: ComposerNoticeRow[] = [];
   if (paneId !== null) {
     const owner = paneStorageId(machineId, paneId);
@@ -119,6 +121,11 @@ export function paneNoticeItems({ paneId, machineId, observing, canTakeOver, onO
     if (answerLeft !== null && answerLeft.owner === owner) noticeItems.push({
       id: `${owner}:answer-left`, priority: "urgent", revision: String(answerLeft.at), warning: true, mark: <TriangleAlert />,
       text: t("The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next."),
+    });
+    // the box was emptied for another herdr's sake, never by a send: the text is kept, and this says where
+    if (unsentMoved !== null) noticeItems.push({
+      id: `${owner}:unsent-moved`, priority: "urgent", revision: String(unsentMoved), warning: true, mark: <ArchiveRestore />,
+      text: t("Your unsent text was moved to Recover unsent text: open this pane's menu to get it back. It was not sent."),
     });
   }
   return noticeItems;

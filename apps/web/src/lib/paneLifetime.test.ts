@@ -590,30 +590,35 @@ describe("pane state per herdr lifetime", () => {
     expect(reloaded.unsent()).toHaveLength(1);
   });
 
-  it("gives the panes of a snapshot naming no herdr none of the stored state, gives the proven state back once that herdr is named again, and leaves what was typed meanwhile to recovery", () => {
+  it("keeps the proven herdr's state while one read names no herdr, and when the same herdr is named again nothing is lost or moved to recovery", () => {
     const storage = new MemoryStorage();
     const lifetimes = page(storage);
     lifetimes.observe([pc("local", "herdr-a")], title);
     lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
-    // a read that could not prove its herdr: its panes may be a replacement's under the same IDs
+    // a server just restarted, or an identity read that failed under load: the box still holds its text
     lifetimes.observe([pc("local", undefined)], title);
-    expect(lifetimes.paneStorage.getItem(DRAFT)).toBeNull();
+    expect(lifetimes.generation("local")).toBeNull();
+    expect(lifetimes.effective("local")).toBe("herdr-a");
+    expect(lifetimes.paneStorage.getItem(DRAFT)).toBe("for herdr a's pane");
     lifetimes.paneStorage.setItem("ovis:terminal-line:w1:p1", "typed meanwhile");
-    expect(storage.getItem(DRAFT)).toBe("for herdr a's pane");
-    expect(storage.getItem("ovis:terminal-line:w1:p1")).toBeNull();
-    // herdr a named again: its own text is back, and what was typed with no proof of the panes' herdr is not adopted
+    expect(storage.getItem("ovis:terminal-line:w1:p1")).toBe("typed meanwhile");
     lifetimes.observe([pc("local", "herdr-a")], title);
     expect(lifetimes.paneStorage.getItem(DRAFT)).toBe("for herdr a's pane");
-    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p1")).toBeNull();
-    expect(lifetimes.unsent().map(({ text }) => text)).toEqual(["typed meanwhile"]);
-    // unproven again, then another herdr named: neither the stored text nor what was typed meanwhile reaches its panes
+    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p1")).toBe("typed meanwhile");
+    expect(lifetimes.unsent()).toEqual([]);
+  });
+
+  it("leaves everything to recovery when another herdr is named after a read that named none", () => {
+    const storage = new MemoryStorage();
+    const lifetimes = page(storage);
+    lifetimes.observe([pc("local", "herdr-a")], title);
+    lifetimes.paneStorage.setItem(DRAFT, "for herdr a's pane");
     lifetimes.observe([pc("local", undefined)], title);
     lifetimes.paneStorage.setItem("ovis:terminal-line:w1:p2", "typed while unproven");
     lifetimes.observe([pc("local", "herdr-b")], title);
     expect(lifetimes.paneStorage.getItem(DRAFT)).toBeNull();
-    expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p1")).toBeNull();
     expect(lifetimes.paneStorage.getItem("ovis:terminal-line:w1:p2")).toBeNull();
-    expect(lifetimes.unsent().map(({ text }) => text).sort()).toEqual(["for herdr a's pane", "typed meanwhile", "typed while unproven"]);
+    expect(lifetimes.unsent().map(({ text }) => text).sort()).toEqual(["for herdr a's pane", "typed while unproven"]);
     lifetimes.observe([pc("local", "herdr-a")], title);
     expect(lifetimes.generation("local")).toBe("herdr-b");
   });

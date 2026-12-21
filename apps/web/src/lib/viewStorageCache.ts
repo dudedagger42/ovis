@@ -45,7 +45,7 @@ paneLifetimes.subscribe(clearViewStorageCache);
 paneLifetimes.onRetire(() => clearViewStorageCache());
 
 function cacheKey(machineId: string, paneId: string): string {
-  const lifetime = paneLifetimes.generation(machineId) ?? "";
+  const lifetime = paneLifetimes.effective(machineId) ?? "";
   return `${lifetime}\u0000${paneStorageId(machineId, paneId)}`;
 }
 
