@@ -4,7 +4,7 @@ import { heldBindingsForTests, stickyHeld, type StickyDeps } from "./codex.ts";
 const path = "/home/.codex/sessions/rollout-a.jsonl";
 const seed = (proved = 1_000) => heldBindingsForTests.set("p", { processes: "codex:1", home: "/home/.codex", path, proved });
 const deps = (over: Partial<StickyDeps> = {}): StickyDeps => ({
-  now: 2_000, exists: () => true, newerThread: () => false, screen: async () => "› hello\n• hi there", matches: () => null, unused: () => false, ...over,
+  now: 2_000, exists: () => true, newerThread: () => false, screen: async () => "› hello\n• hi there", matches: () => path, unused: () => false, running: async () => "codex:1", ...over,
 });
 const ask = (over: Partial<StickyDeps> = {}, processes = "codex:1", remote = false, home = "/home/.codex") => stickyHeld("p", home, processes, remote, deps(over));
 
@@ -13,7 +13,16 @@ describe("stickyHeld", () => {
 
   it("keeps the last proved rollout, as inferred, while nothing says the pane moved on", async () => {
     expect(await ask()).toEqual({ path, how: "inferred" });
-    expect(await ask({ matches: () => path })).toEqual({ path, how: "inferred" });
+  });
+
+  it("ends when the screen no longer matches it", async () => {
+    expect(await ask({ matches: () => null })).toBeNull();
+    expect(await ask()).toBeNull();
+  });
+
+  it("ends when Codex was restarted while it was read", async () => {
+    expect(await ask({ running: async () => "codex:2" })).toBeNull();
+    expect(await ask()).toBeNull();
   });
 
   it("ends after a minute", async () => {

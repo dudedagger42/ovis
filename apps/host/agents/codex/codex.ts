@@ -1102,9 +1102,9 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
 /**
  * The last rollout a Windows pane's Codex was proved to hold, kept for `STICKY_MS` after that proof. A re-proof that comes
  * back empty (the Restart Manager busy, the store changing under a Codex that spawns threads) says nothing against it, so
- * the pane keeps showing it, as "inferred" and with no proof of its own, while the same Codex runs and nothing says the
- * terminal moved on: a thread created since the proof, the start screen, a screen another rollout matches, the sidebar, a
- * file gone. It never outlives the first of those, nor `STICKY_MS`.
+ * the pane keeps showing it, as "inferred" and with no proof of its own, while the same Codex runs and the screen still
+ * matches it. A thread created since the proof, the start screen, a screen that matches another rollout or none, the
+ * sidebar, a file gone or a Codex restart ends it. It never outlives the first of those, nor `STICKY_MS`.
  */
 const STICKY_MS = 60_000;
 const lastHeld = new Map<string, { processes: string; home: string; path: string; proved: number }>();
@@ -1117,6 +1117,8 @@ export interface StickyDeps {
   screen: () => Promise<string | null>;
   matches: (screen: string, path: string) => string | null;
   unused: (screen: string) => boolean;
+  /** the pane's processes key as it is now */
+  running: () => Promise<string>;
 }
 export async function stickyHeld(paneId: string, home: string, processes: string, remote: boolean, deps: StickyDeps): Promise<CodexTranscript | null> {
   const last = lastHeld.get(paneId);
@@ -1127,7 +1129,10 @@ export async function stickyHeld(paneId: string, home: string, processes: string
   const screen = await deps.screen();
   if (screen === null || codexSidebarVisible(screen) || deps.unused(screen)) return ended();
   const matched = deps.matches(screen, last.path);
-  if (matched !== null && matched !== last.path) return ended();
+  // no match is no evidence for it: after /new with the old chat in scrollback, or /resume into another folder
+  if (matched !== last.path) return ended();
+  // Codex may have been restarted while this was read: `processes` is from before the proof
+  if (await deps.running() !== processes) return ended();
   return { path: last.path, how: "inferred" };
 }
 
@@ -1378,6 +1383,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       },
       screen: async () => (await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }).catch(() => null))?.text ?? null,
       unused: codexStartScreenUnused,
+      running: async () => (await codexProcessesOf(paneId)).key,
       // the screen weighed against this pane's own rollout and the folder's recent ones: a /resume of another thread matches that one
       matches: (screen, path) => {
         let db: Database | undefined;
