@@ -159,4 +159,8 @@ export const TERMINAL_JA: Record<string, string> = {
   "Selection start": "選択の開始",
   "Selection end": "選択の終了",
   "Copy terminal text to this device?": "ターミナルのテキストをこのデバイスにコピーしますか？",
+  "Not sent: this PC has not confirmed which terminals it holds. Your message stayed here. If this PC's terminals were restarted, it may reach a different one.": "未送信: このPCはまだ保持しているターミナルを確認していません。メッセージはここに残っています。このPCのターミナルが再起動された場合、別のターミナルに届くことがあります。",
+  "Not sent: the PC runs a different herdr now, so this message was moved to Recover unsent text.": "未送信: PCの herdr が変わったため、このメッセージは「未送信のテキストを復元」に移しました。",
+  "Not sent: the pane changed while the send waited. Your message stayed here.": "未送信: 待っている間にペインが変わりました。メッセージはここに残っています。",
+  "Not sent: the message changed while it waited. Check it and send again.": "未送信: 待っている間にメッセージが変わりました。確認してからもう一度送信してください。",
 };

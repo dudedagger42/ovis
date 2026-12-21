@@ -1,4 +1,5 @@
 import { isAgentAtRest } from "../../../../packages/protocol/agent-status.ts";
+import { paneLifetimes } from "./paneLifetime.ts";
 import { useCallback, useMemo, useRef, type MutableRefObject } from "react";
 import { ApiError } from "@ovis/sdk/host";
 import { answerFromText, answerRefusal, needsConfirmation, type TypedAnswer } from "./promptAnswer.ts";
@@ -101,11 +102,12 @@ export function useComposerSends(deps: ComposerSendsDeps) {
 
   const sendNowRef = useRef<(id: string) => Promise<void>>(async () => {});
 
-  const composerSend = useCallback(
+  const sendWhenNamed = useCallback(
     // `hold`: Alt+Enter, kept in the queued list for its Send now alone, whatever automatic sending or the agent's state says
     // `withheld`: Send it or Take it back on `text`, whose Enter into Claude Code the PC withheld (withheldRefusal)
-    (text: string, clearDraft?: string, sendAnyway = false, agentOnly = false, now = false, hold = false, withheld?: "send" | "take_back"): boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal> => {
-      const started = performance.now();
+    (text: string, clearDraft?: string, sendAnyway = false, agentOnly = false, now = false, hold = false, withheld?: "send" | "take_back", clicked?: { wall: number; perf: number }): boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal> => {
+      // a send that waited for the herdr's name times from the click, not from the end of the wait
+      const started = clicked?.perf ?? performance.now();
       const pane = paneRef.current;
       const selected = agent === "codex" || agent === "claude" || agent === "opencode";
       const current = () => pane !== null && currentComposerTarget(pane, machineId) === (claudeTarget ?? codexTarget ?? openCodeTarget);
@@ -184,7 +186,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       if ((sendAnyway || asDraft) && delivery !== "immediate") return t("Not sent: the agent started working since. Check the terminal, then send again.");
       const navigation = chatNavigation.current;
       const socket = socketRef.current, session = sessionRef.current;
-      const sentAt = Date.now();
+      const sentAt = clicked?.wall ?? Date.now();
       const sentAfter = pane === null ? null : waitingBaseline(waitingKey(machineId, pane));
       // a PC that cannot hold refuses a hold rather than queuing it to go on its own (HerdrSocket `holdOnly`)
       const draftKey = pane === null ? null : composerDraftKey(paneStorageId(machineId, pane));
@@ -249,6 +251,36 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     },
     [agent, agentStatus, codexTarget, claudeTarget, openCodeTarget, answering, answerPending, heldByOpenQueue, sendAnswer, submitComposerMessage, queueStore, machineId, settings.autoSendQueued, noteSent, inputAtRest, stillOpenNote],
   );
+
+  /**
+   * A draft shown from storage before the PC names its herdr (lib/paneLifetime.ts awaiting) may be for another herdr's pane under
+   * the same ID: the send waits for the name. The stored herdr named: it goes. Another named, or none in time: nothing is sent and
+   * the text stays in the box.
+   */
+  const composerSend = useCallback((text: string, clearDraft?: string, sendAnyway = false, agentOnly = false, now = false, hold = false, withheld?: "send" | "take_back", ungated = false): ReturnType<typeof sendWhenNamed> => {
+    const clicked = { wall: Date.now(), perf: performance.now() };
+    const go = () => sendWhenNamed(text, clearDraft, sendAnyway, agentOnly, now, hold, withheld, clicked);
+    // Send anyway, on the note of a wait that timed out: this message only, the stored state left as it is
+    if (ungated || !paneLifetimes.awaiting(machineId)) return go();
+    const pane = paneRef.current;
+    const key = pane === null ? null : waitingKey(machineId, pane);
+    // the plain send of the box shows as sent while it waits, as it does while the connection comes back; the wait's end settles it
+    const plain = key !== null && clearDraft === undefined && !sendAnyway && !agentOnly && !now && !hold && withheld === undefined;
+    const bubble = plain ? rememberWaitingSend(key, text, clicked.wall, waitingBaseline(key)) : null;
+    if (bubble !== null) setChatLocalSend((current) => ({ key: current.key + 1, navigationGeneration: chatNavigation.current }));
+    const takeBack = (): void => { if (key !== null && bubble !== null) dismissWaitingSend(key, bubble); };
+    return paneLifetimes.whenNamed(machineId).then((named) => {
+      takeBack();
+      if (named === "different") return t("Not sent: the PC runs a different herdr now, so this message was moved to Recover unsent text.");
+      if (named === "timeout") return { note: t("Not sent: this PC has not confirmed which terminals it holds. Your message stayed here. If this PC's terminals were restarted, it may reach a different one."), unnamed: true as const };
+      // the pane gone, or the box emptied or edited since the click: what was asked for is not what is in front of the user
+      if (paneRef.current !== pane) return t("Not sent: the pane changed while the send waited. Your message stayed here.");
+      const box = pane === null || clearDraft !== undefined || withheld !== undefined || agentOnly ? null : composerDrafts.read(composerDraftKey(paneStorageId(machineId, pane))).text;
+      const norm = (value: string): string => value.replace(/[\s\u00a0]+/gu, " ").trim();
+      if (box !== null && (norm(box) === "" || norm(box) !== norm(text))) return t("Not sent: the message changed while it waited. Check it and send again.");
+      return go();
+    });
+  }, [sendWhenNamed, machineId, t, chatNavigation, setChatLocalSend]);
 
   const actOnPending = useCallback(async (id: string, action: "steer" | "discard" | "edit" | "dismiss"): Promise<void> => {
     const perform = async (): Promise<void> => {

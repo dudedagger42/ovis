@@ -104,6 +104,7 @@ export const COMPOSER_KO: Record<string, string> = {
   "Not sent yet: the message is in Claude Code's input box, but Enter was held back because a menu could not be ruled out.": "아직 보내지 않음: 메시지가 Claude Code 입력란에 있지만, 메뉴일 가능성을 배제할 수 없어 Enter를 누르지 않았습니다.",
   "Ovis could not verify the pasted message in Claude Code. Check the terminal.": "Claude Code에 붙여넣은 메시지를 확인할 수 없습니다. 터미널을 확인하세요.",
   "Send anyway": "그래도 보내기",
+  "Discard held input and send": "보관한 입력을 버리고 보내기",
   "Not sent: Claude Code's input box in the terminal may not be empty. It shows “{box}”.": "보내지 않음: 터미널의 Claude Code 입력란이 비어 있지 않을 수 있습니다. 입력란에 “{box}”가 보입니다.",
   "Not sent: it waited too long behind an earlier message, and nothing was typed. Send it again.": "보내지 않음: 앞선 메시지 뒤에서 너무 오래 기다렸고 아무것도 입력되지 않았습니다. 다시 보내세요.",
   "Not sent: the connection dropped before this message left. Send it again.": "보내지 않음: 메시지가 나가기 전에 연결이 끊겼습니다. 다시 보내세요.",

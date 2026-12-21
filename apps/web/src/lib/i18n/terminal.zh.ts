@@ -159,4 +159,8 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Selection start": "选择起点",
   "Selection end": "选择终点",
   "Copy terminal text to this device?": "将终端文本复制到此设备？",
+  "Not sent: this PC has not confirmed which terminals it holds. Your message stayed here. If this PC's terminals were restarted, it may reach a different one.": "未发送：此电脑尚未确认它持有哪些终端。消息仍保留在这里。如果此电脑的终端已重启，消息可能会发到另一个终端。",
+  "Not sent: the PC runs a different herdr now, so this message was moved to Recover unsent text.": "未发送：此电脑的 herdr 已更换，这条消息已移到“恢复未发送的文本”。",
+  "Not sent: the pane changed while the send waited. Your message stayed here.": "未发送：等待期间窗格已更改。消息仍保留在这里。",
+  "Not sent: the message changed while it waited. Check it and send again.": "未发送：等待期间消息已更改。请检查后再发送。",
 };

@@ -190,6 +190,8 @@ describe("composerMessage and submitNote", () => {
     expect(pendingActionUncertain("agent_blocked", "queued")).toBe(false);
     expect(pendingActionUncertain("disconnected", "held")).toBe(true);
     expect(submitNote("held_input", "x")).toBe("Not sent: send or discard the held input first.");
+    expect(submitRefusal("held_input", "x")).toEqual({ note: "Not sent: send or discard the held input first.", held: true });
+    expect(draftSendNote(submitRefusal("held_input", "x"), "d")).toEqual({ note: "Not sent: send or discard the held input first.\nDraft: “d”", held: true, draft: "d" });
     expect(submitNote("pending_input_unsupported", "x")).toBe("Update this PC to send messages in the next turn. Your draft stayed here.");
     expect(submitNotTyped("pending_hold_unsupported")).toBe(true);
     expect(submitNote("pending_hold_unsupported", "x")).toBe("Update this PC to hold messages. Your draft stayed here.");

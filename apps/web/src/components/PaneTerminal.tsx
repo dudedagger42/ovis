@@ -1149,6 +1149,7 @@ export function PaneTerminal({
           waitingAnswer={waitingAnswer}
           onSend={composerSend}
           onClaim={onSendClaim}
+          onDiscardHeld={discardDraft}
           onAbort={abortTurn}
           onUploadImage={uploadImage}
           secretUp={secretUp}

@@ -18,6 +18,10 @@ export interface ComposerNoteLineProps {
   onSendDraft: (draft: string) => void;
   /** `clearDraft` and `sendAnyway` as Composer's send takes them */
   onSendOver: (clearDraft?: string, sendAnyway?: boolean) => void;
+  /** Discard held input and send on a held-input note: the held text goes, then the message is sent */
+  onDiscardHeldAndSend?: (draft?: string) => void;
+  /** Send anyway on an unnamed-herdr note: the PC is no longer waited for, and the message goes */
+  onSendUngated?: () => void;
   /** Send it on a withheld note: Enter, only while Claude Code's box holds exactly the message */
   onSendWithheld: (message: string) => void;
   /** Take it back on a withheld note: Claude Code's box cleared, the message kept here */
@@ -25,7 +29,7 @@ export interface ComposerNoteLineProps {
 }
 
 /** Why the message in the box did not go: on the box's top edge, read with it, its one way on beside it. */
-export function ComposerNoteLine({ note, attachments, connected, sending, cannotSend, onRetry, onPasteAsText, onSendDraft, onSendOver, onSendWithheld, onTakeBack }: ComposerNoteLineProps) {
+export function ComposerNoteLine({ note, attachments, connected, sending, cannotSend, onRetry, onPasteAsText, onSendDraft, onSendOver, onDiscardHeldAndSend, onSendUngated, onSendWithheld, onTakeBack }: ComposerNoteLineProps) {
   const t = useT();
   const failed = note !== null && typeof note === "object" && "failure" in note ? note : null;
   const pastedNote = note !== null && typeof note === "object" && "pastedAttachment" in note ? note : null;
@@ -74,6 +78,10 @@ export function ComposerNoteLine({ note, attachments, connected, sending, cannot
           ? <button type="button" className={COMPOSER_NOTE_ACTION_CLS} onClick={() => onPasteAsText(note.pastedFallback)}>{t("Paste as text")}</button>
         : "pastedAttachment" in note
           ? <button type="button" className={COMPOSER_NOTE_ACTION_CLS} onClick={() => onPasteAsText(note)}>{t("Paste as text")}</button>
+        : "unnamed" in note
+          ? onSendUngated !== undefined && <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={cannotSend} onClick={onSendUngated}>{t("Send anyway")}</button>
+        : "held" in note
+          ? onDiscardHeldAndSend !== undefined && <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={cannotSend || !connected} onClick={() => onDiscardHeldAndSend(note.draft)}>{t("Discard held input and send")}</button>
         : "withheld" in note
           ? <div className="composer-note-actions flex gap-[var(--space-2)] ml-auto">
             <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={!connected || sending} onClick={() => onSendWithheld(note.withheld)}>{t("Send it")}</button>

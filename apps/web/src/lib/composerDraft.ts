@@ -2,6 +2,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { RECEIPT_RESUME_ID } from "../../../../packages/protocol/receipt-resume.ts";
 import { COMMAND_PREFIX, DRAFT_THREAD_PREFIX, paneLifetimes, paneStateKey, type PaneLifetimes } from "./paneLifetime.ts";
+import { EMPTY_DRAFT, applyToDraft } from "./draft.ts";
 import { currentCodexThread } from "./liveSessions.ts";
 import { newReceiptId } from "./receiptResume.ts";
 
@@ -36,6 +37,31 @@ export type DraftWrite = "box" | "append" | "replace";
 export const SEND_LEASE_MS = 120_000;
 const SENDING_PREFIX = "ovis:composer-sending:";
 const DRAFT_PREFIX = "ovis:composer-draft:";
+/**
+ * When a message box last took typing, per draft key. Keys that reach the terminal a moment later, while it cannot take them
+ * (the box lost focus as the connection dropped or the page was replaced), were meant for the box: they go on its draft, never
+ * to the terminal's held input, which would block the next send.
+ */
+const typedIn = new Map<string, number>();
+export const COMPOSER_TYPING_GRACE_MS = 10_000;
+export function noteComposerTyped(key: string, now: number = Date.now()): void { typedIn.set(key, now); }
+export function composerTypedRecently(key: string, now: number = Date.now()): boolean {
+  const at = typedIn.get(key);
+  return at !== undefined && now - at >= 0 && now - at <= COMPOSER_TYPING_GRACE_MS;
+}
+/**
+ * Printable keys that reached the terminal while it could not take them, moments after the pane's message box took typing:
+ * added to the box's draft, so the answer is true, only while the chat view is showing (a safety net: the chat view and its
+ * box are kept across a restart, lib/paneLifetime.ts, so the terminal is not given the focus); false for anything else (the caller holds it as it always did).
+ */
+export function keysForTheBox(paneKey: string, input: string, chatShowing: boolean, now: number = Date.now()): boolean {
+  const key = DRAFT_PREFIX + paneKey;
+  if (!chatShowing || !composerTypedRecently(key, now)) return false;
+  const meant = applyToDraft(EMPTY_DRAFT, input);
+  if (meant.text === "" || meant.truncated || meant.leftOut) return false;
+  composerDrafts.set(key, (previous) => previous + meant.text, "append");
+  return true;
+}
 export const composerDraftKey = (paneKey: string): string => DRAFT_PREFIX + paneKey;
 /** a draft that holds an agent-only message put back by Edit (#511): it is sent `agent_only` until the box is emptied */
 export const AGENT_ONLY_PREFIX = "ovis:composer-agent-only:";

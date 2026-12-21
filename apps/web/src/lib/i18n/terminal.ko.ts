@@ -159,4 +159,8 @@ export const TERMINAL_KO: Record<string, string> = {
   "Selection start": "선택 시작",
   "Selection end": "선택 끝",
   "Copy terminal text to this device?": "터미널 텍스트를 이 기기에 복사할까요?",
+  "Not sent: this PC has not confirmed which terminals it holds. Your message stayed here. If this PC's terminals were restarted, it may reach a different one.": "보내지 못했습니다: 이 PC가 보유한 터미널을 아직 확인하지 않았습니다. 메시지는 여기에 남아 있습니다. 이 PC의 터미널이 다시 시작된 경우 다른 터미널로 전달될 수 있습니다.",
+  "Not sent: the PC runs a different herdr now, so this message was moved to Recover unsent text.": "보내지 못했습니다: PC의 herdr가 바뀌어 이 메시지를 “보내지 않은 텍스트 복구”로 옮겼습니다.",
+  "Not sent: the pane changed while the send waited. Your message stayed here.": "보내지 못했습니다: 기다리는 동안 창이 바뀌었습니다. 메시지는 여기에 남아 있습니다.",
+  "Not sent: the message changed while it waited. Check it and send again.": "보내지 못했습니다: 기다리는 동안 메시지가 바뀌었습니다. 확인한 뒤 다시 보내세요.",
 };

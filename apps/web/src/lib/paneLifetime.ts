@@ -132,6 +132,8 @@ function texts(kind: UnsentKind, value: string | null, now: number, marked = fal
 }
 
 export const UNSENT_UNDO_WINDOW_MS = 5_000;
+/** how long a page waits for the PC to name its herdr before it stops trusting the state stored for one */
+export const AWAIT_LIFETIME_MS = 10_000;
 
 export interface UndoTimers {
   setTimeout: (callback: () => void, delay: number) => unknown;
@@ -174,9 +176,43 @@ export class PaneLifetimes {
     try { return this.storage().getItem(RECORD_PREFIX + machineId) === lifetime; } catch { return false; }
   }
 
+  /**
+   * A page that never proved a herdr (loaded as the server restarted: its first read names none) keeps the message box's
+   * draft and lenses under the herdr their stored state was written for, as it does across a blip. Routing them to memory
+   * would hide the saved draft, and send what is typed meanwhile to Recover unsent text once the same herdr is named. If
+   * another is named, observe moves the stored state, with what was typed meanwhile, to recovery as before. Held input,
+   * unconfirmed rows and terminal lines stay in memory until a herdr is proven.
+   */
+  awaiting(machineId: string): boolean {
+    if (this.generations.get(machineId) !== null || this.proven.has(machineId)) return false;
+    try { return this.storage().getItem(RECORD_PREFIX + machineId) !== null; } catch { return false; }
+  }
+
+  /**
+   * A send while the PC's herdr is not yet named, with state stored for one (awaiting): what a draft shown from storage is
+   * for may be another herdr's pane under the same ID. "same" once the stored herdr is named, "different" once another is
+   * (the draft goes to recovery; nothing is sent), "timeout" when none is named in time. Answers "same" at once where
+   * nothing is awaited.
+   */
+  whenNamed(machineId: string, timeoutMs: number = AWAIT_LIFETIME_MS): Promise<"same" | "different" | "timeout"> {
+    if (!this.awaiting(machineId)) return Promise.resolve("same");
+    let record: string | null = null;
+    try { record = this.storage().getItem(RECORD_PREFIX + machineId); } catch {}
+    return new Promise((resolve) => {
+      let timer: unknown;
+      const stop = this.subscribe(() => {
+        const named = this.generations.get(machineId);
+        if (typeof named !== "string") return;
+        done(named === record ? "same" : "different");
+      });
+      const done = (answer: "same" | "different" | "timeout"): void => { stop(); this.timers.clearTimeout(timer); resolve(answer); };
+      timer = this.timers.setTimeout(() => done("timeout"), timeoutMs);
+    });
+  }
+
   private routed(key: string): boolean {
     const pane = paneStateKey(key);
-    return pane === null || this.stored(pane.machineId);
+    return pane === null || this.stored(pane.machineId) || ((pane.kind === null || pane.kind === "message") && this.awaiting(pane.machineId));
   }
 
   readonly paneStorage: PaneStorage = {
@@ -185,7 +221,16 @@ export class PaneLifetimes {
     removeItem: (key) => { if (this.routed(key)) this.storage().removeItem(key); else this.memory.delete(key); },
   };
 
+  /**
+   * The PC's bridge cannot name a herdr (or its runtime was switched): the record stored for the one it had stops being waited
+   * for, never on a timer, which would move a draft typed during a slow start to recovery.
+   */
+  cannotName(machineId: string): void {
+    if (!this.proven.has(machineId) && typeof this.generations.get(machineId) !== "string") { try { this.storage().removeItem(RECORD_PREFIX + machineId); } catch {} }
+  }
+
   runtimeSwitched(machineId: string): void {
+    this.cannotName(machineId);
     try { this.storage().removeItem(RETIRED_PREFIX + machineId); } catch {}
     this.release(machineId);
   }

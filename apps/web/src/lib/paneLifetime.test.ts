@@ -372,6 +372,86 @@ describe("pane state per herdr lifetime", () => {
     expect(back.unsent().some((item) => item.message_id?.startsWith("unconfirmed:"))).toBe(true);
   });
 
+  it("a page loaded as the server restarts keeps the chat draft in storage and moves nothing when the same herdr is named", () => {
+    const storage = new MemoryStorage();
+    const before = page(storage);
+    before.observe([pc("local", "herdr-a")], title);
+    before.paneStorage.setItem(DRAFT, "half a prompt that i was typing");
+    before.paneStorage.setItem("ovis:view:w1:p1", "chat");
+    // the new page's first read, right after the restart, names no herdr
+    const after = page(storage);
+    after.observe([pc("local", undefined)], title);
+    expect(after.paneStorage.getItem(DRAFT)).toBe("half a prompt that i was typing");
+    // the chat view too: read as unset, the pane opens as the terminal, which takes the focus the box had (the "or ru" fragment)
+    expect(after.paneStorage.getItem("ovis:view:w1:p1")).toBe("chat");
+    after.paneStorage.setItem(DRAFT, "half a prompt that i was typing, and more");
+    after.observe([pc("local", "herdr-a")], title);
+    expect(after.unsent()).toEqual([]);
+    expect(after.paneStorage.getItem(DRAFT)).toBe("half a prompt that i was typing, and more");
+    expect(storage.getItem(DRAFT)).toBe("half a prompt that i was typing, and more");
+  });
+
+  it("a page loaded as the server restarts still sends the draft to recovery when another herdr is named", () => {
+    const storage = new MemoryStorage();
+    const before = page(storage);
+    before.observe([pc("local", "herdr-a")], title);
+    before.paneStorage.setItem(DRAFT, "for the old herdr");
+    const after = page(storage);
+    after.observe([pc("local", undefined)], title);
+    after.paneStorage.setItem(DRAFT, "for the old herdr, typed meanwhile");
+    after.observe([pc("local", "herdr-b")], title);
+    expect(after.unsent().map(({ kind, text }) => `${kind}:${text}`)).toEqual(["message:for the old herdr, typed meanwhile"]);
+    expect(after.paneStorage.getItem(DRAFT)).toBeNull();
+  });
+
+  describe("a send before the PC names its herdr", () => {
+    const loaded = (now: { at: number } = { at: 1_000 }) => {
+      const storage = new MemoryStorage();
+      const before = page(storage);
+      before.observe([pc("local", "herdr-a")], title);
+      before.paneStorage.setItem(DRAFT, "to send");
+      const clock = fakeClock();
+      const after = new PaneLifetimes(() => storage, () => now.at, () => `id-${++ids}`, clock.timers);
+      after.observe([pc("local", undefined)], title);
+      return { after, clock, now };
+    };
+
+    it("goes when the stored herdr is named", async () => {
+      const { after } = loaded();
+      expect(after.awaiting("local")).toBe(true);
+      const answer = after.whenNamed("local");
+      after.observe([pc("local", "herdr-a")], title);
+      expect(await answer).toBe("same");
+      expect(after.awaiting("local")).toBe(false);
+    });
+
+    it("is refused, its text kept for recovery, when another herdr is named", async () => {
+      const { after } = loaded();
+      const answer = after.whenNamed("local");
+      after.observe([pc("local", "herdr-b")], title);
+      expect(await answer).toBe("different");
+      expect(after.unsent().map(({ text }) => text)).toEqual(["to send"]);
+    });
+
+    it("times out when none is named, keeping the stored draft shown meanwhile", async () => {
+      const { after, clock } = loaded();
+      const answer = after.whenNamed("local", 10_000);
+      clock.advance(10_000);
+      expect(await answer).toBe("timeout");
+      expect(after.paneStorage.getItem(DRAFT)).toBe("to send");
+      expect(after.awaiting("local")).toBe(true);
+    });
+
+    it("keeps a draft typed while the herdr is named late (15 s), with nothing in Recover", () => {
+      const { after, now } = loaded();
+      after.paneStorage.setItem(DRAFT, "to send, and typed while waiting");
+      now.at += 15_000;
+      after.observe([pc("local", "herdr-a")], title);
+      expect(after.paneStorage.getItem(DRAFT)).toBe("to send, and typed while waiting");
+      expect(after.unsent()).toEqual([]);
+    });
+  });
+
   it("does not let a pre-existing recovery record without a message ID swallow held messages from later lifetimes, and preserves message_id across discard undo (#4144)", () => {
     const storage = new MemoryStorage();
     storage.setItem("ovis:unsent:legacy", JSON.stringify({ machine_id: "local", pane_id: "w1:p1", kind: "pending", text: "yes", at: 1 }));

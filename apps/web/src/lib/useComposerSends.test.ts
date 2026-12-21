@@ -10,7 +10,7 @@ import { PendingMessageStore, pendingMessages } from "./pendingMessages.ts";
 import { sessionBinding } from "../../../../packages/protocol/live-session.ts";
 import { observePaneSessions } from "./liveSessions.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { composerDrafts } from "./composerDraft.ts";
+import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
 import { useComposerSends, type ComposerSendsDeps } from "./useComposerSends.ts";
 import type { HerdrSocket, SubmitDelivery, SubmitResult } from "./ws.ts";
 import { currentWaitingSends, forgetWaitingSends, settleWaitingSends, subscribeWaitingSends, waitingKey } from "./sentWaiting.ts";
@@ -858,4 +858,57 @@ it("sends from an agent's chat for an agent alone while the connection is down, 
   await send("pi", true);
   await send(null, false);
   expect(agentOnly).toEqual([true, false, false]);
+});
+
+it("holds a send until the PC names the herdr the stored state is for: it goes for the same one, and nothing is sent for another or none", async () => {
+  const pane = "awaiting-send", shown: string[] = [], typed: string[] = [];
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed");
+  try {
+    const composer = sends(pane, { ok: true }, shown, { t: (text: string) => text, submitComposerMessage: (text) => { typed.push(text); return Promise.resolve({ ok: true }); } });
+    named.mockResolvedValue("different");
+    expect(await composer.composerSend("one")).toContain("Recover");
+    named.mockResolvedValue("timeout");
+    expect(await composer.composerSend("two")).toMatchObject({ unnamed: true });
+    expect(typed).toEqual([]);
+    named.mockResolvedValue("same");
+    const box = composerDraftKey(paneStorageId("local", pane));
+    // the box was emptied while the send waited: nothing is sent
+    composerDrafts.set(box, "", "replace");
+    expect(await composer.composerSend("three")).toContain("changed");
+    expect(typed).toEqual([]);
+    // edited down to a part of the message: not the message that was asked for
+    composerDrafts.set(box, "thr", "replace");
+    expect(await composer.composerSend("three")).toContain("changed");
+    expect(typed).toEqual([]);
+    composerDrafts.set(box, "three", "replace");
+    expect(await composer.composerSend("three")).toBe(true);
+    // Send anyway: this message alone, without waiting
+    named.mockClear();
+    expect(await composer.composerSend("four", undefined, false, false, false, false, undefined, true)).toBe(true);
+    expect(named).not.toHaveBeenCalled();
+    expect(typed).toEqual(["three", "four"]);
+  } finally { awaiting.mockRestore(); named.mockRestore(); composerDrafts.set(composerDraftKey(paneStorageId("local", pane)), "", "replace"); }
+});
+
+it("shows the waiting bubble through the wait for the herdr's name: it stays when the send goes, and is taken back on a refusal", async () => {
+  const pane = "awaiting-bubble", key = waitingKey("local", pane), shown: string[] = [];
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed");
+  const box = composerDraftKey(paneStorageId("local", pane));
+  try {
+    const composer = sends(pane, { ok: true }, shown, { t: (text: string) => text, submitComposerMessage: () => Promise.resolve({ ok: true }) });
+    composerDrafts.set(box, "hello", "replace");
+    const later = Promise.withResolvers<"same" | "different" | "timeout">();
+    named.mockReturnValue(later.promise);
+    const sent = composer.composerSend("hello") as Promise<unknown>;
+    expect(currentWaitingSends(key).map((item) => item.text)).toEqual(["hello"]);
+    later.resolve("same");
+    expect(await sent).toBe(true);
+    expect(currentWaitingSends(key).map((item) => item.text)).toEqual(["hello"]);
+    forgetWaitingSends(key);
+    named.mockResolvedValue("different");
+    await composer.composerSend("hello");
+    expect(currentWaitingSends(key)).toEqual([]);
+  } finally { awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(key); composerDrafts.set(box, "", "replace"); }
 });

@@ -1,7 +1,7 @@
 import { expect, it, setSystemTime, spyOn } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ComposerDraftStore, composerDrafts, SEND_LEASE_MS, storageEventDraft } from "./composerDraft.ts";
+import { ComposerDraftStore, composerDrafts, composerDraftKey, COMPOSER_TYPING_GRACE_MS, keysForTheBox, noteComposerTyped, SEND_LEASE_MS, storageEventDraft } from "./composerDraft.ts";
 import { PendingMessageStore, pendingMessages } from "./pendingMessages.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
 import { observePaneSessions } from "./liveSessions.ts";
@@ -510,4 +510,22 @@ it("scopes keyed subscribers so typing in one pane does not notify other panes",
   expect(paneBCalls).toBe(1);
   offA();
   offB();
+});
+
+it("keys that reach a terminal unable to take them a moment after the box took typing go on the box's draft, not to held input", () => {
+  const pane = "keys-for-box-pane", key = composerDraftKey(pane);
+  composerDrafts.set(key, "half a prompt, then ", "replace");
+  // never typed in this box: the terminal holds them as ever
+  expect(keysForTheBox(pane, "or ru", true, 1_000)).toBe(false);
+  noteComposerTyped(key, 1_000);
+  expect(keysForTheBox(pane, "or ru", true, 1_000 + COMPOSER_TYPING_GRACE_MS)).toBe(true);
+  expect(composerDrafts.read(key).text).toBe("half a prompt, then or ru");
+  // an Enter, a control or a key the draft cannot hold is not text for the box
+  expect(keysForTheBox(pane, "\x1b[A", true, 1_500)).toBe(false);
+  expect(keysForTheBox(pane, "\r", true, 1_500)).toBe(false);
+  // the terminal view showing: the keys are the terminal's
+  expect(keysForTheBox(pane, "x", false, 1_500)).toBe(false);
+  // well after the box's last typing the terminal's keys are the terminal's
+  expect(keysForTheBox(pane, "x", true, 1_000 + COMPOSER_TYPING_GRACE_MS + 1)).toBe(false);
+  composerDrafts.set(key, "", "replace");
 });

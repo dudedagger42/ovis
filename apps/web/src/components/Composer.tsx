@@ -34,7 +34,7 @@ import { useAcceptSwipe, useCommitWait, useComposerPaste, usePasteAndSend } from
 import { skillSyntax } from "../../../../packages/protocol/skill-syntax.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
-import { composerDraftKey, composerDrafts, underSendLock } from "../lib/composerDraft.ts";
+import { composerDraftKey, composerDrafts, noteComposerTyped, underSendLock } from "../lib/composerDraft.ts";
 import { currentCodexThread } from "../lib/liveSessions.ts";
 import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { onQuoted } from "../lib/chatQuote.ts";
@@ -115,8 +115,10 @@ export interface ComposerProps {
   role?: ClientRole;
   inert?: boolean;
   onOpenHistory?: (() => void) | undefined;
-  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean, withheld?: "send" | "take_back") => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
+  onSend: (text: string, clearDraft?: string, sendAnyway?: boolean, agentOnly?: boolean, now?: boolean, hold?: boolean, withheld?: "send" | "take_back", ungated?: boolean) => boolean | string | DraftRefusal | Promise<boolean | string | DraftRefusal>;
   onClaim?: (delta: 1 | -1) => void;
+  /** drops the input held for the pane (PaneTerminal's Discard held input); the note's one-click Discard held input and send uses it */
+  onDiscardHeld?: () => void;
   onAbort: () => void;
   onUploadImage: (file: File) => Promise<string>;
   /** a masked prompt is on screen now, read at once: what the keyboard commits, a paste or a dictation then is not
@@ -178,6 +180,7 @@ export function Composer({
   onOpenHistory,
   onSend,
   onClaim,
+  onDiscardHeld,
   onAbort,
   onUploadImage,
   secretUp,
@@ -670,8 +673,9 @@ export function Composer({
   );
 
   /** `clearDraft`: the terminal draft a DraftRefusal named, which the user asked to clear and send over;
+   * `ungated`: this one message goes without waiting for the PC to name its herdr (Send anyway on that note);
    * `sendAnyway`: the user saw the box a DraftRefusal showed and sends over it; `now`: Ctrl+Enter; `hold`: Alt+Enter. */
-  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false): boolean => {
+  const send = useCallback((clearDraft?: string, sendAnyway = false, now = false, hold = false, ungated = false): boolean => {
     if (composingRef.current) return false;
     if (viewOnly || !(connected || reconnecting) || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
     if (origin !== undefined && origin !== thread) {
@@ -786,7 +790,8 @@ export function Composer({
       try {
         // a message with comments goes only to an agent: a shell would read `> quote` as a redirect
         const agentOnly = sentComments.length > 0 || composerDrafts.isAgentOnly(draftKey);
-        const result = now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
+        const result = ungated ? onSend(message, clearDraft, sendAnyway, agentOnly, false, false, undefined, true)
+          : now ? onSend(message, clearDraft, sendAnyway, agentOnly, true)
           : hold ? onSend(message, clearDraft, sendAnyway, agentOnly, false, true)
           : agentOnly ? onSend(message, clearDraft, sendAnyway, true) : onSend(message, clearDraft, sendAnyway);
         if (!(result instanceof Promise)) { settle(result); ended(); return true; }
@@ -837,7 +842,7 @@ export function Composer({
       if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
-      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
+      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result || "held" in result || "unnamed" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {
       const note = t("Not confirmed. Check the terminal before sending again.");
@@ -1029,6 +1034,8 @@ export function Composer({
         cannotSend={!(connected || reconnecting) || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
         onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
+        {...(onDiscardHeld ? { onDiscardHeldAndSend: (refused?: string) => { onDiscardHeld(); if (refused !== undefined) sendDraft(refused); else send(); } } : {})}
+        onSendUngated={() => send(undefined, false, false, false, true)}
         onSendWithheld={sendWithheld} onTakeBack={takeBack} />
 
       {hasSideQuestions && (
@@ -1118,7 +1125,7 @@ export function Composer({
             selection.current = { start: Math.max(0, event.currentTarget.selectionStart - offset), end: Math.max(0, event.currentTarget.selectionEnd - offset) };
           }}
           // React's onChange can omit an input whose value its tracker already saw.
-          onInput={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
+          onInput={(event) => { noteComposerTyped(draftKey); syncTextarea(event.currentTarget, undone(event.nativeEvent)); }}
           onChange={(event) => syncTextarea(event.currentTarget, undone(event.nativeEvent))}
         />
         <textarea

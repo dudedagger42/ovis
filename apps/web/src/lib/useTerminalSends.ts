@@ -81,6 +81,9 @@ export function useTerminalSends(deps: TerminalSendsDeps) {
 
   const discardDraft = useCallback(() => {
     setDraft(EMPTY_DRAFT);
+    // the held-input guard reads this ref, which a render refreshes: a send right after Discard held input and send must not
+    // meet the held text that was just dropped
+    draftHeldForRef.current = null;
   }, []);
 
   // the composer goes straight to the socket, not through onData: an armed key-bar Ctrl

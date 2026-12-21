@@ -3,6 +3,7 @@ import { clipboardKey, hasModifiers, physicalKey, terminalChord, twoSetChord, na
 import { EMPTY_DRAFT, applyToDraft, draftIsEmpty } from "./draft.ts";
 import { AttachmentTooLargeError, assertAttachable } from "./api.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { keysForTheBox } from "./composerDraft.ts";
 import { isAppShortcut } from "./shortcuts.ts";
 import { keepDeleteRepeatText, keyboardNeedsText, restoreDeleteRepeatCaret } from "./deleteRepeat.ts";
 import { terminalScreen } from "./terminalScreen.ts";
@@ -426,6 +427,9 @@ export function createTyping(m: TerminalMount) {
       setInputError(t("Not sent: the terminal is not ready, and a password is never held for later."));
       return;
     }
+    // Text typed into the message box a moment ago, and arriving here because the box lost the focus as the connection
+    // dropped or the page was replaced, belongs on the box's draft: held here it would stand in front of the next send.
+    if (typed.automatic !== true && draftHeldForRef.current !== current && keysForTheBox(paneStorageId(machineId, current), typed.input, chatViewRef.current)) return;
     // A closed socket, an attachment still opening, or a failed synchronous send:
     // keep printable input for explicit review, never replay it automatically.
     if (draftPaneRef.current !== current) {
