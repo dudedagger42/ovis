@@ -727,7 +727,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
      * an error, which would keep the draft for a second send or fall through to the paste fallback. A box that still holds the send after the last
      * retry answers pasted_not_sent, so the browser keeps its draft.
      */
-    const confirmCodexEnter = async (message: string): Promise<void> => {
+    const confirmCodexEnter = async (message: string, wasWorking = true): Promise<void> => {
       if (fromTerminal || !(options.codexEnterConfirm ?? process.platform === "win32")) return;
       const poll = options.codexEnterPollMs ?? CODEX_ENTER_POLL_MS;
       const wait = (ms: number) => options.submitWait ? options.submitWait(ms) : Bun.sleep(ms);
@@ -736,7 +736,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
         let holds = false;
         try {
           // Look every CODEX_ENTER_EARLY_MS through the window. A box seen holding the message and then empty is an Enter taken,
-          // and so is a turn that started: answer then. An empty box never seen holding it proves nothing yet (the paste may not
+          // and so is a turn that started (only when Codex was not working before this send: a busy Codex's earlier turn proves
+          // nothing): answer then. An empty box never seen holding it proves nothing yet (the paste may not
           // be on screen), so that waits for the end of the window and is decided as before, where the Enter may be pressed again.
           for (let waited = 0; ; ) {
             const step = Math.min(poll - waited, CODEX_ENTER_EARLY_MS);
@@ -746,7 +747,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
             holds = box === "mine";
             if (holds) seenMine = true;
             else if (seenMine) return;
-            else if (box === "empty" && (await paneGet(paneId)).agent_status === "working") return;
+            else if (box === "empty" && !wasWorking && (await paneGet(paneId)).agent_status === "working") return;
             if (waited >= poll) break;
           }
         } catch { return; }
@@ -1216,7 +1217,7 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           // herdr's prompt already sent the Enter that queues a working Grok's follow-up. A failure
           // here must not fall through to another paste: the message is already in Grok's queue.
           await confirmGrokQueue(closeMention(sent));
-          if (agent === "codex") await confirmCodexEnter(sent);
+          if (agent === "codex") await confirmCodexEnter(sent, pane === undefined || pane.agent_status === "working");
           noteSubmitted(paneId, sent, recorded(command), sentAt);
           if (command) watch?.commit(command, [{ pasted: closeMention(sent) }], []);
           return;

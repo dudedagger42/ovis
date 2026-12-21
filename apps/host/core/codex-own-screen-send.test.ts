@@ -185,10 +185,20 @@ it("answers as soon as the box is seen holding the send and then empty, without 
 it("answers as soon as a turn has started with an empty box", async () => {
   const waits: number[] = [];
   boxRead("composer-ultra-empty-100");
-  paneStatus = "working";
+  onCall = (call) => { if (call.method === "agent.prompt") paneStatus = "working"; };
   expect(await timedSend(waits)).toBeUndefined();
   expect(waits).toEqual([100]);
   expect(enters()).toHaveLength(0);
+});
+
+it("does not take a busy Codex's earlier turn for this send: an empty box at 100 ms waits, and the late paste gets its Enter", async () => {
+  const waits: number[] = [];
+  boxRead("composer-ultra-empty-100");
+  paneStatus = "working";
+  let pressed = 0;
+  onCall = (call) => { if (call.method === "pane.send_keys" && ++pressed === 1) boxRead("composer-ultra-empty-100"); };
+  expect(await timedSend(waits, (count) => { if (count === 5) boxRead("composer-ultra-draft-100", "[Pasted Content 4200 chars]"); })).toBeUndefined();
+  expect(enters()).toHaveLength(1);
 });
 
 it("does not take an empty box at 100 ms for a sent message when the paste shows only later: Enter is pressed again", async () => {
