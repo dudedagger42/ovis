@@ -771,7 +771,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   const waitKey = waitingKey(machineId, paneId);
   const sentWaiting = useWaitingSends(machineId, paneId, connected);
   // also before the pane has a conversation (a new pane reads as scrollback): the first message shows at once there too
-  const waitingShown = sentWaiting.length > 0 && (state.source === "conversation" || state.unavailable === undefined || state.unavailable === "not_found");
+  const waitingShown = sentWaiting.length > 0 && (state.source === "conversation" || state.unavailable === "not_found");
   const transcriptRows = useMemo((): ChatRow[] => {
     return withOutcomes.map((row, index): ChatRow => {
       if (row.kind === "sent") return { key: `outcome:${row.outcome.id}`, turn: null, outcome: row.outcome, beforeUser: false };
@@ -902,8 +902,9 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
   // the sends the last settling matched to their turns, for the send timings below
   const settledSends = useRef<ReturnType<typeof settleWaitingSends>>(undefined);
   useSendTimings({
-    active, away, connected, covered, scroller, sentWaiting, settledSends, state, timelineRows, turnsRead, visible,
-    waitKey
+    active, away, connected, covered, scroller, sentWaiting, settledSends, state, timelineRows, visible, waitKey,
+    // a new pane has no transcript yet: its empty read still settles (and may time out) the sends waiting on its first turn
+    turnsRead: turnsRead || (loaded && error === null && !stale && state.source !== "conversation" && state.unavailable === "not_found")
   });
   const showHermesWait = useHermesReplyWait({
     scope: JSON.stringify([waitKey, presentationKey]),
