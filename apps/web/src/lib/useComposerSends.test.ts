@@ -13,7 +13,7 @@ import { paneLifetimes } from "./paneLifetime.ts";
 import { composerDrafts } from "./composerDraft.ts";
 import { useComposerSends, type ComposerSendsDeps } from "./useComposerSends.ts";
 import type { HerdrSocket, SubmitDelivery, SubmitResult } from "./ws.ts";
-import { currentWaitingSends, forgetWaitingSends, settleWaitingSends, waitingKey } from "./sentWaiting.ts";
+import { currentWaitingSends, forgetWaitingSends, settleWaitingSends, subscribeWaitingSends, waitingKey } from "./sentWaiting.ts";
 import type { InteractivePrompt } from "../../../../packages/protocol/protocol.ts";
 
 function savedStorage() {
@@ -407,6 +407,59 @@ it("shows the message as sent before the PC's receipt, restamps it on the receip
     await expect(c).rejects.toThrow("closed");
     expect(currentWaitingSends(key)).toEqual([]);
   } finally { forgetWaitingSends(key); }
+});
+
+it("takes the shown message back when the receipt says it was queued, unconfirmed or replayed", async () => {
+  const pane = "optimistic-not-typed", key = waitingKey("local", pane);
+  const pendingRow = { id: "p1", created_at: "2026-01-01T00:00:00Z", request_id: "r1", agent_only: false, state: "queued" } as const;
+  try {
+    for (const answer of [{ ok: true, pending: pendingRow }, { ok: true, unconfirmed: true }, { ok: true, replayed: true }] as SubmitResult[]) {
+      const receipt = Promise.withResolvers<SubmitResult>();
+      const actions = sends(pane, { ok: true }, [], { submitComposerMessage: () => receipt.promise });
+      const result = actions.composerSend("maybe typed");
+      expect(currentWaitingSends(key)).toMatchObject([{ text: "maybe typed" }]);
+      receipt.resolve(answer);
+      await result;
+      expect(currentWaitingSends(key), JSON.stringify(answer)).toEqual([]);
+    }
+  } finally { forgetWaitingSends(key); }
+});
+
+it("takes the shown message back when the conversation selected changed before the receipt", async () => {
+  const pane = "optimistic-selection", key = waitingKey("local", pane);
+  const receipt = Promise.withResolvers<SubmitResult>();
+  const actions = sends(pane, { ok: true }, [], { submitComposerMessage: () => receipt.promise });
+  try {
+    const result = actions.composerSend("to the old conversation");
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "to the old conversation" }]);
+    const item = { pane_id: pane, terminal_id: "term", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "ovis:claude", value: "B", selection: "selected" } };
+    observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
+    receipt.resolve({ ok: true });
+    await result;
+    expect(currentWaitingSends(key)).toEqual([]);
+  } finally { forgetWaitingSends(key); }
+});
+
+it("settles a turn that arrived before the receipt once the receipt's stamp is applied", async () => {
+  const pane = "optimistic-early-turn", key = waitingKey("local", pane);
+  const clock = spyOn(Date, "now").mockReturnValue(5000);
+  const receipt = Promise.withResolvers<SubmitResult>();
+  let announced = 0;
+  const stop = subscribeWaitingSends(() => { announced++; });
+  try {
+    const result = sends(pane, { ok: true }, [], { submitComposerMessage: () => receipt.promise }).composerSend("early turn");
+    // the PC's clock is behind this browser's: its turn is dated before the browser's send, so no baseline-free match
+    const turn = { role: "user" as const, ts: new Date(4000).toISOString(), parts: [{ kind: "text" as const, text: "early turn" }] };
+    settleWaitingSends(key, [turn]);
+    expect(currentWaitingSends(key)).toHaveLength(1);
+    const before = announced;
+    receipt.resolve({ ok: true, sendingAt: new Date(3000).toISOString() });
+    expect(await result).toBe(true);
+    // the restamp announces, which settles the chat's turns again under the stamped baseline
+    expect(announced).toBeGreaterThan(before);
+    settleWaitingSends(key, [turn]);
+    expect(currentWaitingSends(key)).toEqual([]);
+  } finally { stop(); clock.mockRestore(); forgetWaitingSends(key); }
 });
 
 it("a queued follow-up the bridge typed at once waits in the chat and follows it, as a send at once", async () => {

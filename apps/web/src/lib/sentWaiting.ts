@@ -208,6 +208,8 @@ export function restampWaitingSend(key: string, id: number, after: WaitingBaseli
   const send = pane?.sends.find((item) => item.id === id);
   if (!pane || !send || after === send.after) return;
   pane.sends = pane.sends.map((item) => item === send ? { ...send, after } : item);
+  // a turn that arrived before the receipt may match only under the stamped baseline: settle again
+  announce();
 }
 
 export const WAITING_STUCK_MS = 10 * 60_000;
