@@ -1,5 +1,5 @@
-import { beginSessionMove, currentCodexTarget, namesSession, paneKey, sessionNow, settledSession } from "./liveSessions.ts";
-import { forgetStoredPane, loadStoredConversation, onConversationPurge, storeConversationAnswer } from "./conversationStore.ts";
+import { beginSessionMove, currentCodexTarget, namesSession, paneKey, paneScopesMoving, sessionNow, settledSession, storableSession } from "./liveSessions.ts";
+import { conversationPurges, forgetStoredPane, loadStoredConversation, onConversationPurge, storeConversationAnswer } from "./conversationStore.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
@@ -134,6 +134,13 @@ interface ConversationAnswer {
   bytes: number;
   pane: string;
   session: string | undefined;
+  /** Read during this move, when the roster may still have named the session the pane left: it lasts no longer. */
+  move?: string | undefined;
+}
+
+/** Whether an answer is of the session the pane is settled in. */
+function ownAnswer(answer: ConversationAnswer, pane: string): boolean {
+  return answer.session === settledSession(pane) && (answer.move === undefined || answer.move === paneScopesMoving(pane.slice(0, pane.indexOf("\u0000"))));
 }
 
 const conversationAnswers = new Map<string, ConversationAnswer>();
@@ -201,7 +208,7 @@ export function paneSessionsMoving(machineId: string): void {
 
 function currentAnswer(url: string, pane: string): ConversationAnswer | undefined {
   const answer = conversationAnswers.get(url);
-  if (answer === undefined || answer.session === settledSession(pane)) return answer;
+  if (answer === undefined || ownAnswer(answer, pane)) return answer;
   conversationAnswers.delete(url);
   return undefined;
 }
@@ -218,13 +225,13 @@ export function peekPaneConversation(paneId: string, machineId = "local", prompt
   const answer = conversationAnswers.get(conversationUrl(paneId, machineId, prompts === undefined ? {} : { prompts }));
   // A replacement Grok process can inherit the same terminal key while only the host knows its session.
   if (answer?.body.source === "grok-transcript" && !namesSession(paneId, machineId)) return undefined;
-  return answer?.session === settledSession(paneKey(paneId, machineId)) ? answer?.body : undefined;
+  return answer !== undefined && ownAnswer(answer, paneKey(paneId, machineId)) ? answer.body : undefined;
 }
 
 /** How long a read waits for the stored copy of its page: the disk answers in a few ms, a stuck one costs only the warm start. */
 export const STORED_READ_WAIT_MS = 120;
 const restoring = new Map<string, Promise<ConversationAnswer | undefined>>();
-onConversationPurge(() => { conversationAnswers.clear(); restoring.clear(); });
+onConversationPurge(() => { conversationAnswers.clear(); restoring.clear(); pressReads.clear(); });
 
 /**
  * Brings a pane's stored newest page (IndexedDB) into the memory cache when the memory has none, so the next read
@@ -233,12 +240,13 @@ onConversationPurge(() => { conversationAnswers.clear(); restoring.clear(); });
 function restoreStoredAnswer(url: string, pane: string): Promise<ConversationAnswer | undefined> {
   const held = conversationAnswers.get(url);
   if (held !== undefined) return Promise.resolve(held);
-  const session = settledSession(pane);
+  const session = storableSession(pane);
   if (session === undefined) return Promise.resolve(undefined);
+  const purges = conversationPurges();
   let reading = restoring.get(url);
   if (reading === undefined) {
     reading = loadStoredConversation(url, session).then((stored) => {
-      if (stored === undefined || stored.pane !== pane || settledSession(pane) !== session) return undefined;
+      if (stored === undefined || stored.pane !== pane || purges !== conversationPurges() || settledSession(pane) !== session) return undefined;
       const existing = conversationAnswers.get(url);
       if (existing !== undefined) return existing;
       const answer: ConversationAnswer = { etag: stored.etag, body: stored.body, bytes: stored.bytes, pane, session };
@@ -262,7 +270,7 @@ export async function restorePaneConversation(paneId: string, machineId = "local
   const url = conversationUrl(paneId, machineId, prompts === undefined ? {} : { prompts });
   const answer = await restoreStoredAnswer(url, paneKey(paneId, machineId));
   if (answer === undefined || (answer.body.source === "grok-transcript" && !namesSession(paneId, machineId))) return undefined;
-  return answer.session === settledSession(paneKey(paneId, machineId)) ? answer.body : undefined;
+  return ownAnswer(answer, paneKey(paneId, machineId)) ? answer.body : undefined;
 }
 
 interface PressRead { at: number; pane: string; session: string | undefined; controller: AbortController; read: Promise<ConversationResponse>; answer?: ConversationResponse }
@@ -301,6 +309,7 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   const url = conversationUrl(paneId, machineId, page);
   const pane = paneKey(paneId, machineId);
   const session = sessionNow(pane);
+  const purges = conversationPurges();
   const codex = currentCodexTarget(paneId, machineId);
   const polled = page.before === undefined;
   const pressed = polled ? pressReads.get(url) : undefined;
@@ -351,7 +360,8 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   if (page.signal?.aborted) throw page.signal.reason ?? new DOMException("The read was cancelled.", "AbortError");
   if (codex !== currentCodexTarget(paneId, machineId)) throw new DOMException("The Codex conversation changed.", "AbortError");
   if (sessionNow(pane) !== session) return polled && !retried ? readPaneConversation(paneId, machineId, { prompts: page.prompts, fresh: true, signal: page.signal }, true) : body;
-  if (polled && !ownsUrl) return response.status === 304 && page.fresh ? { ...body } : body;
+  // a sign-out since the read began erased the caches: this answer does not refill them
+  if (polled && (!ownsUrl || purges !== conversationPurges())) return response.status === 304 && page.fresh ? { ...body } : body;
   if (response.status === 304 && known) {
     conversationAnswers.delete(url);
     conversationAnswers.set(url, known);
@@ -359,14 +369,20 @@ async function readPaneConversation(paneId: string, machineId: string, page: Con
   }
   const etag = response.headers.get("etag");
   if (!polled || body.recovery === "waiting") return body;
+  // During a move the roster can still name the session this pane just left: only a page of the conversation already
+  // held under that session is known to be its own. Any other is not stored, and does not replace the held one.
+  const sure = known !== undefined && known.move === undefined && body.history_id !== undefined && known.body.history_id === body.history_id;
+  const move = sure ? undefined : paneScopesMoving(machineId);
+  if (move !== undefined && known !== undefined && known.move === undefined) return body;
   conversationAnswers.delete(url);
   if (etag !== null) {
     const bytes = conversationAnswerBytes(body, response.headers.get("content-length"), response.headers.get("content-encoding"));
     if (bytes <= CONVERSATION_ANSWER_MAX_BYTES) {
       const settled = settledSession(pane);
-      const answer = { etag, body, bytes, pane, session: settled };
+      const answer: ConversationAnswer = { etag, body, bytes, pane, session: settled, move };
       conversationAnswers.set(url, answer);
-      if (settled !== undefined && body.source !== "scrollback") storeConversationAnswer({ url, pane, session: settled, etag, body, bytes });
+      const storable = storableSession(pane);
+      if (move === undefined && storable !== undefined && body.source !== "scrollback") storeConversationAnswer({ url, pane, session: storable, etag, body, bytes });
       if (plain !== undefined && ownsPlain) {
         conversationAnswers.delete(plain);
         conversationAnswers.set(plain, answer);

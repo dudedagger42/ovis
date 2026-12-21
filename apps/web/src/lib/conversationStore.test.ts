@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { fetchPaneConversation, paneSessionsMoving, peekPaneConversation, restorePaneConversation } from "./api.ts";
-import { accountSessionChanged, setSessionReader, clearRefreshing, isRefreshing, leavePane, loadStoredConversation, markReadFailed, markRefreshing, purgeConversationStore, resetConversationStore, setStoreClock, setStoreOpenMs, storeConversationAnswer, STORED_PANES_KEPT, STORE_WRITE_MS } from "./conversationStore.ts";
+import { accountSessionChanged, setSessionReader, clearRefreshing, isRefreshing, leavePane, loadStoredConversation, markReadFailed, markRefreshing, purgeConversationStore, resetConversationStore, setStoreClock, setStoreOpenMs, storeConversationAnswer, STORED_FORMAT, STORED_PANES_KEPT, STORE_WRITE_MS } from "./conversationStore.ts";
 import { observePaneSessions, paneKey, paneScopesMoving, settledSession, paneSessionEvents, sessionNow } from "./liveSessions.ts";
 import { conversationUrl } from "../../../../packages/sdk/session-requests.ts";
+import { ACCOUNT_SESSION_EVENT, type AccountSession } from "../../../../packages/account/store.ts";
 import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
 
 /** Just enough IndexedDB for the store: keyed object stores with put, get, getAll, delete in one transaction. */
-function fakeIndexedDb(): { stores: Map<string, Map<string, unknown>> } {
+function fakeIndexedDb(version = 0): { stores: Map<string, Map<string, unknown>> } {
   const stores = new Map<string, Map<string, unknown>>();
   const request = <T>(run: () => T): IDBRequest<T> => {
     const made = {} as { result: T; onsuccess?: () => void };
@@ -30,10 +31,10 @@ function fakeIndexedDb(): { stores: Map<string, Map<string, unknown>> } {
       return tx;
     },
   };
-  (globalThis as unknown as { indexedDB: unknown }).indexedDB = { open: () => {
+  (globalThis as unknown as { indexedDB: unknown }).indexedDB = { deleteDatabase: () => { stores.clear(); return {}; }, open: (_name: string, wanted: number) => {
     const made = {} as { result: unknown; onupgradeneeded?: () => void; onsuccess?: () => void };
-    made.result = { ...database, close: () => undefined, createObjectStore: (name: string) => { if (!stores.has(name)) stores.set(name, new Map()); } };
-    setTimeout(() => { made.onupgradeneeded?.(); made.onsuccess?.(); }, 0);
+    made.result = { ...database, close: () => undefined, objectStoreNames: { contains: (name: string) => stores.has(name) }, deleteObjectStore: (name: string) => { stores.delete(name); }, createObjectStore: (name: string) => { if (!stores.has(name)) stores.set(name, new Map()); } };
+    setTimeout(() => { if (version < wanted || stores.size === 0) { version = wanted; made.onupgradeneeded?.(); } made.onsuccess?.(); }, 0);
     return made;
   } };
   return { stores };
@@ -50,6 +51,8 @@ afterEach(() => {
 
 const body = (history: string, text = "hi"): ConversationResponse => ({ source: "claude-transcript", history_id: history, turns: [{ role: "user", text }] }) as unknown as ConversationResponse;
 const observe = (lifetime: string, ...panes: [string, string][]) => observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: lifetime, panes: panes.map(([pane_id, value]) => ({ pane_id, agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value } })) } }], paneSessionEvents());
+const signedIn = (account: string, sign_in_id: string, refresh_token = "r1") => ({ account, sign_in_id, refresh_token }) as unknown as AccountSession;
+const settle = (ms = 20) => new Promise((done) => setTimeout(done, ms));
 const entry = (pane: string, session: string, history = "h1") => ({ url: `local/${pane}`, pane, session, etag: `"${history}"`, body: body(history), bytes: 10 });
 
 describe("stored conversations", () => {
@@ -179,7 +182,7 @@ describe("refreshing, purging and a store that does not answer", () => {
 
   it("stays purged through the session writes of a sign-out or an account deletion, and a real sign-in lifts it", async () => {
     fakeIndexedDb();
-    let session: { account: string; sign_in_id: string } | undefined = { account: "a", sign_in_id: "one" };
+    let session: AccountSession | undefined = signedIn("a", "one");
     setSessionReader(async () => session);
     purgeConversationStore();
     await new Promise((done) => setTimeout(done, 10));
@@ -191,9 +194,171 @@ describe("refreshing, purging and a store that does not answer", () => {
     await accountSessionChanged(); // deletion: nothing signed in
     storeConversationAnswer(entry("after2", "s"));
     expect(await loadStoredConversation("local/after2", "s")).toBeUndefined();
-    session = { account: "b", sign_in_id: "two" };
+    session = signedIn("b", "two");
     await accountSessionChanged();
     storeConversationAnswer(entry("after3", "s"));
     expect((await loadStoredConversation("local/after3", "s"))?.pane).toBe("after3");
+  });
+});
+
+describe("a sign-in that ends or changes elsewhere", () => {
+  const signIn = async (first: AccountSession | undefined) => {
+    let session = first;
+    setSessionReader(async () => session);
+    await accountSessionChanged(); // what the module does as it loads
+    return async (next: AccountSession | undefined) => { session = next; await accountSessionChanged(); };
+  };
+
+  it("purges when the stored sign-in is gone, and never on a token refresh", async () => {
+    const { stores } = fakeIndexedDb();
+    const write = await signIn(signedIn("a", "one"));
+    storeConversationAnswer(entry("out", "s"));
+    await settle();
+    await write(signedIn("a", "one", "r2"));
+    expect((await loadStoredConversation("local/out", "s"))?.pane).toBe("out");
+    await write(undefined);
+    await settle();
+    expect(stores.size).toBe(0);
+    expect(await loadStoredConversation("local/out", "s")).toBeUndefined();
+  });
+
+  it("purges when another sign-in takes its place, and keeps pages for the new one", async () => {
+    fakeIndexedDb();
+    const write = await signIn(signedIn("a", "one"));
+    storeConversationAnswer(entry("mine", "s"));
+    await settle();
+    await write(signedIn("b", "two"));
+    expect(await loadStoredConversation("local/mine", "s")).toBeUndefined();
+    storeConversationAnswer(entry("theirs", "s"));
+    await settle();
+    expect((await loadStoredConversation("local/theirs", "s"))?.pane).toBe("theirs");
+  });
+
+  it("keeps a working cache for someone who never signed in", async () => {
+    fakeIndexedDb();
+    const write = await signIn(undefined);
+    storeConversationAnswer(entry("local-only", "s"));
+    await settle();
+    await write(undefined);
+    expect((await loadStoredConversation("local/local-only", "s"))?.pane).toBe("local-only");
+  });
+
+  it("hears another tab's session write wherever the store is loaded", async () => {
+    fakeIndexedDb();
+    (globalThis as unknown as { window?: unknown }).window = new EventTarget();
+    const sender = new BroadcastChannel("ovis:account-store");
+    try {
+      // a copy of its own, loaded as a page loads it
+      const page = await import(`${"./conversationStore.ts"}?page`) as typeof import("./conversationStore.ts");
+      let session: AccountSession | undefined = signedIn("a", "one");
+      page.setSessionReader(async () => session);
+      await page.accountSessionChanged();
+      page.storeConversationAnswer(entry("tab", "s"));
+      await settle();
+      expect((await page.loadStoredConversation("local/tab", "s"))?.pane).toBe("tab");
+      session = undefined;
+      sender.postMessage(ACCOUNT_SESSION_EVENT);
+      await settle(60);
+      expect(await page.loadStoredConversation("local/tab", "s")).toBeUndefined();
+    } finally {
+      sender.close();
+      delete (globalThis as unknown as { window?: unknown }).window;
+    }
+  });
+});
+
+describe("work in flight at a purge, and pages with no sure owner", () => {
+  const url = (pane: string) => conversationUrl(pane, "local", { prompts: 10 });
+  const answers = (history: string) => (() => Promise.resolve(Response.json(body(history), { headers: { etag: `"${history}"` } }))) as unknown as typeof fetch;
+
+  it("a load begun before the purge brings nothing back", async () => {
+    fakeIndexedDb();
+    observe("life1", ["load", "s1"]);
+    storeConversationAnswer({ ...entry(paneKey("load", "local"), settledSession(paneKey("load", "local"))!), url: url("load") });
+    await settle();
+    const loading = loadStoredConversation(url("load"), settledSession(paneKey("load", "local")));
+    const restoring = restorePaneConversation("load", "local", 10);
+    purgeConversationStore();
+    expect(await loading).toBeUndefined();
+    expect(await restoring).toBeUndefined();
+    expect(peekPaneConversation("load", "local", 10)).toBeUndefined();
+  });
+
+  it("a network read begun before the purge refills neither cache, even once another sign-in lifted it", async () => {
+    const { stores } = fakeIndexedDb();
+    let session: AccountSession | undefined = signedIn("a", "one");
+    setSessionReader(async () => session);
+    await accountSessionChanged();
+    observe("life1", ["net", "s1"]);
+    let answer!: (response: Response) => void;
+    globalThis.fetch = (() => new Promise<Response>((resolve) => { answer = resolve; })) as unknown as typeof fetch;
+    const reading = fetchPaneConversation("net", "local", { prompts: 10 });
+    await settle();
+    session = signedIn("b", "two");
+    await accountSessionChanged();
+    answer(Response.json(body("h1"), { headers: { etag: "\"h1\"" } }));
+    expect((await reading).history_id).toBe("h1");
+    await settle();
+    expect(peekPaneConversation("net", "local", 10)).toBeUndefined();
+    expect(stores.get("answers")?.size ?? 0).toBe(0);
+  });
+
+  it("neither stores nor restores a page without a herdr lifetime", async () => {
+    const { stores } = fakeIndexedDb();
+    const pane = paneKey("nolife", "local");
+    observePaneSessions([{ id: "local", snapshot: { panes: [{ pane_id: "nolife", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "herdr:claude", value: "s1" } }] } }], paneSessionEvents());
+    storeConversationAnswer({ ...entry(pane, settledSession(pane)!), url: url("nolife") });
+    await settle();
+    expect(await restorePaneConversation("nolife", "local", 10)).toBeUndefined();
+    stores.get("answers")!.clear();
+    resetConversationStore();
+    globalThis.fetch = answers("h1");
+    await fetchPaneConversation("nolife", "local", { prompts: 10 });
+    await settle();
+    expect(stores.get("answers")!.size).toBe(0);
+  });
+
+  it("does not keep a new conversation, read during a move, under the session the pane just left", async () => {
+    const { stores } = fakeIndexedDb();
+    observe("life1", ["moved", "s1"]);
+    globalThis.fetch = answers("h1");
+    await fetchPaneConversation("moved", "local", { prompts: 10 });
+    await settle();
+    now += STORE_WRITE_MS + 1;
+    paneSessionsMoving("local");
+    globalThis.fetch = answers("h2"); // the host is on s2 already; the roster still says s1
+    expect((await fetchPaneConversation("moved", "local", { prompts: 10 })).history_id).toBe("h2");
+    await settle();
+    expect((stores.get("answers")!.get(url("moved")) as { body: ConversationResponse }).body.history_id).toBe("h1");
+    observe("life1", ["moved", "s1"]);
+    expect(peekPaneConversation("moved", "local", 10)?.history_id).toBe("h1");
+  });
+
+  it("keeps a chat first read during a move for that move only, and off the disk", async () => {
+    const { stores } = fakeIndexedDb();
+    observe("life1", ["first", "s1"]);
+    paneSessionsMoving("local");
+    globalThis.fetch = answers("h2");
+    await fetchPaneConversation("first", "local", { prompts: 10 });
+    await fetchPaneConversation("first", "local", { prompts: 10 });
+    await settle();
+    expect(peekPaneConversation("first", "local", 10)?.history_id).toBe("h2");
+    expect(stores.get("answers")?.size ?? 0).toBe(0);
+    observe("life1", ["first", "s1"]);
+    expect(peekPaneConversation("first", "local", 10)).toBeUndefined();
+    await fetchPaneConversation("first", "local", { prompts: 10 });
+    await settle();
+    expect(stores.get("answers")!.size).toBe(1);
+  });
+
+  it("drops the pages an older format stored", async () => {
+    const { stores } = fakeIndexedDb(STORED_FORMAT - 1);
+    stores.set("answers", new Map([["local/old", entry("old", "s")]]));
+    stores.set("meta", new Map([["local/old", { url: "local/old", pane: "old", bytes: 10, at: 1 }]]));
+    expect(await loadStoredConversation("local/old", "s")).toBeUndefined();
+    expect(stores.get("answers")!.size).toBe(0);
+    storeConversationAnswer(entry("new", "s"));
+    await settle();
+    expect((await loadStoredConversation("local/new", "s"))?.pane).toBe("new");
   });
 });

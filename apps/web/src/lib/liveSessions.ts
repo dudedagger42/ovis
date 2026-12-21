@@ -111,6 +111,15 @@ export function settledSession(key: string): string | undefined {
   return scopes.get(key.slice(0, split))?.get(key.slice(split + 1))?.session;
 }
 
+/**
+ * The settled session a page may be stored under, past this load of the app. Without a herdr lifetime a pane ID and
+ * its session name no particular run of herdr, so such a pane has none.
+ */
+export function storableSession(key: string): string | undefined {
+  const session = settledSession(key);
+  return session?.startsWith("\u0000") ? undefined : session;
+}
+
 export function namesSession(paneId: string, machineId: string): boolean {
   return !moving.has(machineId) && scopes.get(machineId)?.get(paneId)?.named === true;
 }

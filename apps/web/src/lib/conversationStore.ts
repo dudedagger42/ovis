@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { ACCOUNT_SIGN_OUT_EVENT } from "../../../../packages/account/service.ts";
-import { ACCOUNT_SESSION_EVENT, indexedAccountStore } from "../../../../packages/account/store.ts";
+import { signInIdOf } from "../../../../packages/account/service-wire.ts";
+import { ACCOUNT_SESSION_EVENT, indexedAccountStore, watchAccountWrites, type AccountSession } from "../../../../packages/account/store.ts";
 import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
 
 /**
@@ -26,18 +27,31 @@ export const STORED_BYTES_KEPT = 48 * 1024 * 1024;
 /** One write per entry per this long: a working agent changes its page every couple of seconds. */
 export const STORE_WRITE_MS = 3000;
 const DB_NAME = "ovis-conversation-cache";
-const VERSION = 1;
+/**
+ * The format of what is stored, the shape of a ConversationResponse included: raise it when a page made by the
+ * older app must not be painted by this one (an unchanged ETag would keep that page). An upgrade drops every row;
+ * a tab still on an older version cannot open the newer database, so it neither reads nor overwrites it.
+ */
+export const STORED_FORMAT = 2;
 
 interface Meta { url: string; pane: string; bytes: number; at: number }
 
 let opened: Promise<IDBDatabase | null> | undefined;
 let database: IDBDatabase | null = null;
-/** Set by a sign-out: nothing is stored or read until the next sign-in (or a reload), so a read in flight cannot reopen a purged store. */
+/** Set by a purge: nothing is stored or read until the next sign-in (or a reload), so a read in flight cannot reopen a purged store. */
 let purged = false;
-/** The sign-in that ended (when it was still stored at the purge): only another one lifts the purge. */
-let endedSignIn: string | undefined;
-const signInOf = (session: { account?: string; sign_in_id?: string } | undefined): string | undefined => session === undefined ? undefined : `${session.account}\u0000${session.sign_in_id}`;
-let readSession: () => Promise<{ account?: string; sign_in_id?: string } | undefined> = () => indexedAccountStore.get("session") as Promise<{ account?: string; sign_in_id?: string } | undefined>;
+/** Counts purges. Work that began before one keeps and shows nothing after it, a new sign-in's lift included. */
+let purges = 0;
+export function conversationPurges(): number { return purges; }
+/** The last purge's database deletion, once asked for: a store opened after it is a new one. */
+let erasing: Promise<void> = Promise.resolve();
+/**
+ * The sign-in the stored pages are kept under: null when nobody is signed in, undefined until it was read. While
+ * purged it is the one that ended, and only another one lifts the purge.
+ */
+let signIn: string | null | undefined;
+const signInOf = (session: AccountSession | undefined): string | null => session === undefined ? null : `${session.account}\u0000${signInIdOf(session)}`;
+let readSession: () => Promise<AccountSession | undefined> = () => indexedAccountStore.get("session");
 /** For tests. */
 export function setSessionReader(read: typeof readSession): void { readSession = read; }
 const purgeHooks = new Set<() => void>();
@@ -56,10 +70,12 @@ function open(): Promise<IDBDatabase | null> {
     const settle = resolve;
     resolve = (value) => { clearTimeout(gaveUp); if (value !== null) database = value; settle(value); };
     try {
-      const request = indexedDB.open(DB_NAME, VERSION);
+      const request = indexedDB.open(DB_NAME, STORED_FORMAT);
       request.onupgradeneeded = () => {
-        request.result.createObjectStore("answers", { keyPath: "url" });
-        request.result.createObjectStore("meta", { keyPath: "url" });
+        for (const name of ["answers", "meta"]) {
+          if (request.result.objectStoreNames.contains(name)) request.result.deleteObjectStore(name);
+          request.result.createObjectStore(name, { keyPath: "url" });
+        }
       };
       request.onsuccess = () => {
         // another tab's purge (deleteDatabase) must not wait on this connection
@@ -93,8 +109,9 @@ let clock: () => number = () => Date.now();
 export function setStoreClock(now: () => number): void { clock = now; }
 
 async function write(answers: StoredAnswer[]): Promise<void> {
+  const began = purges;
   const db = await open();
-  if (db === null || answers.length === 0 || purged) return;
+  if (db === null || answers.length === 0 || purged || began !== purges) return;
   try {
     const transaction = db.transaction(["answers", "meta"], "readwrite");
     const completed = done(transaction);
@@ -160,11 +177,12 @@ export async function loadStoredConversation(url: string, session: string | unde
   const queued = pending.get(url);
   if (queued !== undefined) return queued.session === session ? queued : undefined;
   if (session === undefined) return undefined;
+  const began = purges;
   const db = await open();
-  if (db === null) return undefined;
+  if (db === null || began !== purges) return undefined;
   try {
     const found = (await requested(db.transaction("answers").objectStore("answers").get(url))) as StoredAnswer | undefined;
-    if (found === undefined) return undefined;
+    if (found === undefined || began !== purges) return undefined;
     if (found.session !== session || typeof found.etag !== "string" || found.body === undefined) {
       forgetStoredUrl(url);
       return undefined;
@@ -200,41 +218,62 @@ export function forgetStoredPane(pane: string): void {
 }
 
 /**
- * A stored conversation is the signed-in person's: it goes, with every queued write, when the sign-in ends here
- * (sign out, sign out of every device, account deletion).
+ * A stored conversation is the signed-in person's: it goes, with every queued write, when the sign-in ends (sign
+ * out, sign out of every device, account deletion, here or elsewhere) or another one takes its place.
  */
 export function purgeConversationStore(): void {
   purged = true;
-  endedSignIn = undefined;
-  void readSession().then((session) => { if (purged && endedSignIn === undefined) endedSignIn = signInOf(session); }, () => undefined);
+  purges++;
+  if (signIn === undefined || signIn === null) { signIn = undefined; void accountSessionChanged(); }
   for (const hook of purgeHooks) hook();
   pending.clear(); lastWritten.clear(); refreshing.clear(); failed.clear();
   if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
   const was = opened;
   opened = undefined;
   database?.close(); database = null;
-  void (was ?? Promise.resolve(null)).then((db) => { db?.close(); }, () => undefined).then(() => {
+  erasing = (was ?? Promise.resolve(null)).then((db) => { db?.close(); }, () => undefined).then(() => {
     try { if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase(DB_NAME); } catch { /* nothing stored */ }
   });
   announce();
 }
 
-/** The account's session record was written (here or in another tab). */
+async function compareSignIn(): Promise<void> {
+  let next: string | null;
+  try { next = signInOf(await readSession()); } catch { return; }
+  if (signIn === undefined) { signIn = next; return; }
+  // a refreshed token is the same sign-in
+  if (next === signIn) return;
+  // pages kept while nobody was signed in stay through a sign-in
+  if (signIn !== null && !purged) purgeConversationStore();
+  if (next === null) return;
+  if (purged) {
+    const lifting = purges;
+    await erasing;
+    if (lifting !== purges) return;
+    purged = false;
+    opened = undefined;
+  }
+  signIn = next;
+}
+
+let comparing: Promise<void> = Promise.resolve();
+/** The account's session record was written (here or in another tab): one reading at a time, in the order of the writes. */
 export function accountSessionChanged(): Promise<void> {
-  if (!purged) return Promise.resolve();
-  return readSession().then((session) => { if (session !== undefined && signInOf(session) !== endedSignIn) { purged = false; endedSignIn = undefined; } }, () => undefined);
+  comparing = comparing.then(compareSignIn);
+  return comparing;
 }
 
 if (typeof window !== "undefined") {
   window.addEventListener(ACCOUNT_SIGN_OUT_EVENT, purgeConversationStore);
-  // Sign-out and account deletion write the session themselves (and other tabs relay them): only a stored sign-in
-  // that is not the one that ended lifts the purge.
   window.addEventListener(ACCOUNT_SESSION_EVENT, accountSessionChanged);
+  // for as long as the page lives: a sign-out in another tab reaches this one's store
+  watchAccountWrites();
+  void accountSessionChanged();
 }
 
 /** For tests: forget the open database and every queued write. */
 export function resetConversationStore(): void {
-  purged = false; endedSignIn = undefined;
+  purged = false; signIn = undefined;
   pending.clear(); lastWritten.clear();
   if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
   opened = undefined;
