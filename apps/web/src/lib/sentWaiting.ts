@@ -418,7 +418,7 @@ const ROW_SLACK_MS = 2_000;
  * written after it: showing it too is the same message twice. Each turn answers one row, and not a waiting send
  * (which settles on its own) of the same words; a row with no match stays for the person to check.
  */
-export function recordedRows(key: string, rows: readonly { id: string; text: string; created_at: string; serverOwned?: boolean }[]): string[] {
+export function recordedRows(key: string, rows: readonly { id: string; text: string; created_at: string; sending_at?: string; serverOwned?: boolean }[]): string[] {
   const read = userTurns.get(key);
   if (read === undefined || rows.length === 0) return [];
   const words = read.source === "pi-transcript" ? piSaid : read.source === "agy-transcript" ? agySaid : said;
@@ -428,7 +428,10 @@ export function recordedRows(key: string, rows: readonly { id: string; text: str
     .filter((turn) => Number.isFinite(turn.at));
   const sends = waiting.get(key)?.sends ?? empty;
   const clock = clocks.get(key);
-  const stamped = (row: { created_at: string; serverOwned?: boolean }): number => {
+  const stamped = (row: { created_at: string; sending_at?: string; serverOwned?: boolean }): number => {
+    // `created_at` is when it was queued, which can be long before it went: an earlier turn of the same words is not
+    // its turn. `sending_at` is the PC's clock as it went out, whoever holds the row now
+    if (row.sending_at !== undefined) return Date.parse(row.sending_at);
     const at = Date.parse(row.created_at);
     // a row this page stamped (not the PC) carries this browser's clock: the PC's reading of it is that clock plus their gap
     if (row.serverOwned !== false) return at;

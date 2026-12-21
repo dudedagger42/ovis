@@ -767,6 +767,16 @@ describe("recordedRows", () => {
     forgetWaitingSends(key);
   });
 
+  it("never answers a row with a turn written before it went out, though after it was queued", () => {
+    // "continue" queued twice; the first copy's turn arrives at 5 s, the second goes at 6 s and ends uncertain
+    const key = read([user("continue", 5_000)]);
+    const second = { ...row("b", "continue", 1_000), sending_at: new Date(66_000).toISOString() };
+    expect(recordedRows(key, [second])).toEqual([]);
+    // the PC's clock already: no gap is added for a row this page holds
+    expect(recordedRows(key, [{ ...second, serverOwned: false, sending_at: new Date(4_000).toISOString() }])).toEqual(["b"]);
+    forgetWaitingSends(key);
+  });
+
   it("answers each turn to one row only", () => {
     const key = read([user("again", 5_000)]);
     expect(recordedRows(key, [row("a", "again", 4_000), row("b", "again", 4_500)])).toEqual(["a"]);

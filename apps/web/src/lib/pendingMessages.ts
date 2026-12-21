@@ -151,6 +151,8 @@ export class PendingMessageStore {
           ...(typeof message.resendGeneration === "number" && Number.isSafeInteger(message.resendGeneration) && message.resendGeneration >= 0 ? { resendGeneration: message.resendGeneration } : {}),
           ...(message.resendInFlight === true ? { resendInFlight: true as const } : {}), ...(restoredError ? { error: restoredError } : {}),
           ...(typeof message.pending_target === "string" ? { pending_target: message.pending_target } : {}),
+          // kept across a reload: the row is matched with a turn from when it went, not from when it was queued
+          ...(typeof message.sending_at === "string" ? { sending_at: message.sending_at } : {}),
           ...(message.agent_only === true ? { agent_only: true as const } : {}), serverOwned: false }];
       });
     } catch { return []; }

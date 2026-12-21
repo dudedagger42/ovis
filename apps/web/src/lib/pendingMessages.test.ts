@@ -17,6 +17,12 @@ const message = (id: string, state: PendingMessage["state"] = "queued", text = "
 const requested = (id: string, text = "check the tests"): PendingMessage => ({ id, request_id: 1, text, state: "held", created_at: "2026-10-06T00:00:00Z" });
 
 describe("pending message ownership", () => {
+  it("keeps when a row went out across a reload", () => {
+    const port = storage(), page = new PendingMessageStore(() => port);
+    page.publish("p", [{ ...message("went", "uncertain"), sending_at: "2026-10-06T00:05:00.000Z" }], [], "first");
+    expect(new PendingMessageStore(() => port).read("p")[0]?.sending_at).toBe("2026-10-06T00:05:00.000Z");
+  });
+
   it("keeps a hold its sender asked for held, with Send now, through a lost connection, a reload, a restarted bridge and a refused send; it takes no receipt's end", () => {
     let now = Date.parse("2026-11-10T00:00:00Z");
     const clock = clocks(() => now);
