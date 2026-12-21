@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, jest } from "bun:test";
 import { act, createElement } from "react";
 import { openPage, type Page } from "./page.fixture.ts";
 import type { FrameGate, InputRowState } from "./inputRow.ts";
 import type { Translate } from "./i18n.ts";
-import { INFERRED_SETTLE_MS, usePeekReturn, type PeekReturnDeps } from "./usePeekReturn.ts";
+import { INFERRED_REARM_MS, INFERRED_SETTLE_MS, usePeekReturn, type PeekReturnDeps } from "./usePeekReturn.ts";
 
 type Hook = ReturnType<typeof usePeekReturn>;
 type Props = { agent: string; agentStatus: string; chatMounted: boolean };
@@ -11,6 +11,7 @@ type Props = { agent: string; agentStatus: string; chatMounted: boolean };
 async function mount(initial: Props, page: Page) {
   let row: InputRowState | null = null;
   let props = initial;
+  let paneId = "p1";
   let hook: Hook | null = null;
   const ref = <T,>(current: T) => ({ current });
   const refs = {
@@ -25,7 +26,7 @@ async function mount(initial: Props, page: Page) {
   function Probe() {
     refs.agentRef.current = props.agent;
     hook = usePeekReturn({ ...refs, agent: props.agent, agentStatus: props.agentStatus, chatMounted: props.chatMounted, ended: false, inputRowNow,
-      onOpenTerminal: undefined, paneId: "p1", peek: null, presented: true, terminalId: "t1", t } as PeekReturnDeps);
+      onOpenTerminal: undefined, paneId, peek: null, presented: true, terminalId: "t1", t } as PeekReturnDeps);
     return null;
   }
   await page.render(createElement(Probe));
@@ -38,6 +39,7 @@ async function mount(initial: Props, page: Page) {
     wait: (ms: number) => act(async () => { await new Promise((done) => setTimeout(done, ms)); }),
     send: () => act(async () => { live().settleInferredNow(); }),
     switchPane: () => { refs.paneRef.current = "p2"; },
+    showPane: (id: string) => { paneId = id; refs.paneRef.current = id; return page.render(createElement(Probe)); },
     reads: (state: InputRowState) => { row = state; },
     reflow: (reflowing: boolean) => { (refs.frameGateRef.current as { reflowing: boolean }).reflowing = reflowing; },
     dismiss: () => act(async () => { live().setStillOpen(null); }),
@@ -252,6 +254,52 @@ describe("a screen opened over the agent's row outside a peek", () => {
     repeat.reflow(true);
     await repeat.send();
     expect(repeat.open()).toBeNull();
+  });
+
+  it("holds a later send over a screen a resize left unread, though a send came just before it", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.send();
+    await pane.frame("covered");
+    pane.reflow(true);
+    await pane.settle();
+    await pane.send();
+    expect(pane.open()?.named).toBe(false);
+  });
+
+  it("does not let a send in one pane excuse a screen in another", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.send();
+    await pane.showPane("p2");
+    await pane.frame("ready");
+    await pane.frame("covered");
+    await pane.send();
+    expect(pane.open()?.pane).toBe("p2");
+  });
+
+  it("stops asking about a frame it cannot read, until a readable one comes", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    jest.useFakeTimers();
+    try {
+      const pass = async (ms: number) => { for (let at = 0; at < ms; at += INFERRED_SETTLE_MS) await act(async () => { jest.advanceTimersByTime(INFERRED_SETTLE_MS); }); };
+      await pane.frame("covered");
+      pane.reflow(true);
+      await pass(INFERRED_REARM_MS + INFERRED_SETTLE_MS * 2);
+      expect(jest.getTimerCount()).toBe(0);
+      pane.reflow(false);
+      await pass(INFERRED_SETTLE_MS * 2);
+      expect(pane.open()).toBeNull();
+      // picked up with the time it was first covered: unread again, it gets no second run of retries
+      await pane.frame("covered");
+      pane.reflow(true);
+      await pass(INFERRED_SETTLE_MS * 2);
+      expect(jest.getTimerCount()).toBe(0);
+      pane.reflow(false);
+      await pane.frame("covered");
+      await pass(INFERRED_SETTLE_MS * 2);
+      expect(pane.open()?.named).toBe(false);
+    } finally { jest.useRealTimers(); }
   });
 
   it("lets a quick second send through with no notice: the covered row right after a send is its redraw", async () => {

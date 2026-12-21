@@ -12,6 +12,8 @@ import type { StillOpen } from "./paneTerminalShared.ts";
 export const INFERRED_SETTLE_MS = 1200;
 /** A covered row that first shows within this long after a send from this page is that send's own redraw */
 export const INFERRED_AFTER_SEND_MS = 2000;
+/** How long after a covered row first shows the timer keeps asking about a frame it cannot read */
+export const INFERRED_REARM_MS = 10_000;
 const SCREEN_OVER_ROW: ReadonlySet<string> = new Set(["claude", "codex"]);
 
 export interface PeekReturnDeps {
@@ -133,8 +135,9 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     // timer asks again, and a send takes the screen as still open rather than typing into it
     const now = frameGateRef.current.reflowing ? "unknown" : inputRowNow();
     if (now === "unknown" && !sending) {
+      // the record stays for a send to settle; past the limit, the next readable frame restarts the timer
       inferPendingRef.current = wait;
-      inferTimerRef.current = setTimeout(() => runInferred(), INFERRED_SETTLE_MS);
+      if (Date.now() - wait.since < INFERRED_REARM_MS) inferTimerRef.current = setTimeout(() => runInferred(), INFERRED_SETTLE_MS);
       return;
     }
     if (now !== "gone" && now !== "covered" && now !== "unknown") return;
@@ -148,7 +151,8 @@ export function usePeekReturn(deps: PeekReturnDeps) {
   // that send's own redraw, and keeps its timer (no flash on a quick repeat send).
   const settleInferredNow = useCallback(() => {
     const wait = inferPendingRef.current;
-    const quickRepeat = wait !== null && wait.since - lastSendRef.current <= INFERRED_AFTER_SEND_MS;
+    // a redraw is brief: a screen still waiting past the settle time is no longer the last send's own
+    const quickRepeat = wait !== null && wait.since - lastSendRef.current <= INFERRED_AFTER_SEND_MS && Date.now() - wait.since <= INFERRED_SETTLE_MS;
     lastSendRef.current = Date.now();
     if (wait === null || quickRepeat) return;
     if (inferTimerRef.current !== null) clearTimeout(inferTimerRef.current);
@@ -168,7 +172,9 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     // A send redraws the row for a moment (it reads covered) before herdr reports the agent working: that
     // is not an open screen. Only a screen still over the row after the settle time, with the agent still
     // at rest, gets the notice (a pager, /model or a menu stays up; a send's redraw does not).
-    inferPendingRef.current = { pane, agent: current, since: Date.now() };
+    // a wait whose timer stopped keeps the time its row was first covered
+    const held = inferPendingRef.current;
+    inferPendingRef.current = held?.pane === pane && held.agent === current ? held : { pane, agent: current, since: Date.now() };
     inferTimerRef.current = setTimeout(() => runInferred(), INFERRED_SETTLE_MS);
   }, [runInferred]);
   const onInputRowFrame = useCallback(() => {
@@ -197,7 +203,7 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     watchFrame(state);
   }, [inputRowNow, watchFrame, setStillOpen, noteRow]);
   const onInputRowFrameRef = useRef(onInputRowFrame); onInputRowFrameRef.current = onInputRowFrame;
-  useLayoutEffect(() => { cancelInferred(); setStillOpen(null); pendingOpenRef.current = null; undecidedOpenRef.current = null; stillOpenNotedRef.current = false; rowSeenRef.current = null; screenHeldRef.current = false; inferredRef.current = null; }, [paneId, terminalId, setStillOpen, cancelInferred]);
+  useLayoutEffect(() => { cancelInferred(); lastSendRef.current = 0; setStillOpen(null); pendingOpenRef.current = null; undecidedOpenRef.current = null; stillOpenNotedRef.current = false; rowSeenRef.current = null; screenHeldRef.current = false; inferredRef.current = null; }, [paneId, terminalId, setStillOpen, cancelInferred]);
   useEffect(() => {
     if (!chatMounted || peekRef.current !== null || frameGateRef.current.reflowing) return;
     const state = inputRowNow();
