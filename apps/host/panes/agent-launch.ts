@@ -129,7 +129,7 @@ export async function agentLaunch(paneId: string, agent: AgentPayload, launched?
       // a Command Code started with the Ovis mod runs through its launcher (cmdLauncher) above
       // a Claude Code only its native install has (not on the pane's PATH) starts by that file, as an alias does
       const native = kind === "claude" && aliased === null && launcher === undefined && coreCmdProgram === null && hasLauncher && local
-        ? await claudeProgram({ platform, ...(options.home !== undefined && { home: options.home }) })
+        ? await claudeProgram({ pane: true, platform, ...(options.home !== undefined && { home: options.home }) })
         : null;
       const executable = launcher?.program ?? coreCmdProgram ?? undefined;
       if (kind === "codex" && options.codexStatuslineHome && local && socket === undefined && !executable && !aliased

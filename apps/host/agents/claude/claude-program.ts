@@ -7,7 +7,9 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { userHome } from "../../../../packages/protocol/user-home.ts";
-import { coreConnection, hcMachine } from "../../herdr-core/runtime.ts";
+import { coreConnection, hcEnv, hcMachine } from "../../herdr-core/runtime.ts";
+import { userTerminalEnv } from "../../herdr-core/terminal-env.ts";
+import type { HcConnection } from "../../../../packages/hc/connection.ts";
 
 /** how long what herdr-core said about its PATH is kept: an install or a PATH change shows within it */
 const KEPT_MS = 60_000;
@@ -20,12 +22,12 @@ export function nativeClaude(home: string = userHome() || homedir(), platform: s
 }
 
 /**
- * Whether `claude` is on the PATH of herdr-core, which the pane shells it starts have: asked of the core itself (`where` or
- * `command -v`), as Ovis's own PATH may differ. Null where the core did not answer.
+ * Whether `claude` is on the PATH of herdr-core: asked of the core itself (`where` or `command -v`), as Ovis's own PATH may
+ * differ. `core`: the one asked, by default the one this server is on. Null where the core did not answer.
  */
-async function onCorePath(platform: string): Promise<boolean | null> {
+export async function onCorePath(platform: string = process.platform, core?: Pick<HcConnection, "call">): Promise<boolean | null> {
   const argv = platform === "win32" ? ["where.exe", "claude"] : ["/bin/sh", "-c", "command -v claude"];
-  const ran = await Promise.resolve().then(() => coreConnection().call("machine.exec", { argv, cwd: userHome() || homedir(), timeout: 5 }, 10_000)).catch(() => null);
+  const ran = await Promise.resolve().then(() => (core ?? coreConnection()).call("machine.exec", { argv, cwd: userHome() || homedir(), timeout: 5 }, 10_000)).catch(() => null);
   return ran && !ran.timed_out ? ran.code === 0 : null;
 }
 
@@ -35,7 +37,13 @@ export interface ClaudeProgramOptions {
   exists?: (path: string) => boolean;
   /** whether `claude` is on the PATH the command runs with; null where that is not known */
   onPath?: () => Promise<boolean | null>;
+  /** the command is typed into a pane's shell, whose PATH also has the login shell's folders (terminal-env.ts forCore) */
+  pane?: boolean;
+  /** the PATH of the login shell; undefined where none is read (Windows) */
+  loginPath?: () => Promise<string | undefined>;
 }
+
+const userLoginPath = async (): Promise<string | undefined> => (await userTerminalEnv(hcEnv() ?? process.env).catch(() => undefined))?.["PATH"];
 
 let kept: { at: number; platform: string; found: Promise<boolean | null> } | null = null;
 
@@ -54,8 +62,12 @@ export async function claudeProgram(options: ClaudeProgramOptions = {}): Promise
     const now = Date.now();
     if (kept === null || kept.platform !== platform || now - kept.at >= KEPT_MS) kept = { at: now, platform, found: onCorePath(platform) };
     found = await kept.found;
-    // the core gave no answer: this server's own PATH is the next best
-    if (found === null) found = Bun.which("claude") !== null;
+  }
+  // the core gave no answer: this server's own PATH is the next best
+  if (found === null) found = Bun.which("claude") !== null;
+  if (!found && options.pane) {
+    const path = await (options.loginPath ?? userLoginPath)();
+    found = path !== undefined && path !== "" && Bun.which("claude", { PATH: path }) !== null;
   }
   return found ? null : file;
 }

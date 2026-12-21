@@ -89,12 +89,13 @@ export function startShellOf(argv: readonly string[], platform: NodeJS.Platform)
  * PowerShell or cmd line goes alone, in PowerShell as a call (`& 'claude' …`), as a bare quoted
  * name is a string there, and in cmd with the name unquoted: a `.cmd` shim found on the PATH under
  * a quoted name reads the current folder as its own (`%~dp0`, live-verified), and the name is only
- * letters, digits and `-`. An argument the shell would not pass unchanged is refused.
+ * letters, digits and `-`. A file named by its path is quoted in cmd too, as a home folder may hold a space
+ * (`C:\Users\Jane Doe`). A command or argument the shell would not pass unchanged is refused.
  */
 export function startLine(shell: StartShell, command: string, args: readonly string[]): string {
   if (shell === "posix") return `\u0015${shellCommandLine("posix", command, args)}\r`;
   try {
-    return `${shell === "cmd" ? [command, ...args.map(cmdQuote)].join(" ") : shellCommandLine("powershell", command, powershellNativeArgs(shell, args))}\r`;
+    return `${shell === "cmd" ? [/[\\/]/.test(command) ? cmdQuote(command) : command, ...args.map(cmdQuote)].join(" ") : shellCommandLine("powershell", command, powershellNativeArgs(shell, args))}\r`;
   } catch (error) {
     throw new AdapterError("invalid_params", error instanceof Error ? error.message : String(error));
   }
