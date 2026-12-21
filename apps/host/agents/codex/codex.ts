@@ -1,7 +1,7 @@
 /** Native Codex rollouts contain both display events and model context. */
 import { remember } from "../../platform/remember.ts";
 import { Database } from "bun:sqlite";
-import { closeSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from "node:fs";
 import nodePath, { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { processStartedAt, processStartLowerBound, processStartUpperBound } from "../../platform/process-start.ts";
@@ -1099,6 +1099,38 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   return found;
 }
 
+/**
+ * The last rollout a Windows pane's Codex was proved to hold, kept for `STICKY_MS` after that proof. A re-proof that comes
+ * back empty (the Restart Manager busy, the store changing under a Codex that spawns threads) says nothing against it, so
+ * the pane keeps showing it, as "inferred" and with no proof of its own, while the same Codex runs and nothing says the
+ * terminal moved on: a thread created since the proof, the start screen, a screen another rollout matches, the sidebar, a
+ * file gone. It never outlives the first of those, nor `STICKY_MS`.
+ */
+const STICKY_MS = 60_000;
+const lastHeld = new Map<string, { processes: string; home: string; path: string; proved: number }>();
+/** The rollouts kept per pane, for tests to seed. */
+export const heldBindingsForTests = lastHeld;
+export interface StickyDeps {
+  now: number;
+  exists: (path: string) => boolean;
+  newerThread: (proved: number) => boolean;
+  screen: () => Promise<string | null>;
+  matches: (screen: string, path: string) => string | null;
+  unused: (screen: string) => boolean;
+}
+export async function stickyHeld(paneId: string, home: string, processes: string, remote: boolean, deps: StickyDeps): Promise<CodexTranscript | null> {
+  const last = lastHeld.get(paneId);
+  if (last === undefined) return null;
+  const ended = (): null => { lastHeld.delete(paneId); return null; };
+  if (remote || last.home !== home || last.processes === "" || last.processes !== processes || deps.now - last.proved >= STICKY_MS || !deps.exists(last.path)) return ended();
+  if (deps.newerThread(last.proved)) return ended();
+  const screen = await deps.screen();
+  if (screen === null || codexSidebarVisible(screen) || deps.unused(screen)) return ended();
+  const matched = deps.matches(screen, last.path);
+  if (matched !== null && matched !== last.path) return ended();
+  return { path: last.path, how: "inferred" };
+}
+
 const readsInFlight = new Map<string, Promise<{ found: CodexTranscript | null; proofs: Map<string, string> }>>();
 
 /**
@@ -1211,6 +1243,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
     const open = new Set(panes.map((pane) => pane.pane_id));
     for (const pane of [...boundRollouts.keys()]) if (!open.has(pane)) boundRollouts.delete(pane);
     for (const pane of [...warmHeld.keys()]) if (!open.has(pane)) warmHeld.delete(pane);
+    for (const pane of [...lastHeld.keys()]) if (!open.has(pane)) lastHeld.delete(pane);
     for (const pane of [...unprovedHeld.keys()]) if (!open.has(pane)) unprovedHeld.delete(pane);
     for (const key of [...lookupAnswers.keys()]) if (!open.has(key.slice(key.indexOf("\0") + 1))) lookupAnswers.delete(key);
   }
@@ -1238,7 +1271,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
         && Date.now() - warm.proved < WARM_HELD_PROOF_MS
         && (fresh || await windowsStillHeld(layout, warm.name, warm.id, warm.pids, askedAt, undefined, warm.starts, spawnedThread, warm.spawned));
       if (still && (await codexProcessesOf(paneId)).key === processes) {
-        if (!fresh) warm.at = Date.now();
+        if (!fresh) { warm.at = Date.now(); lastHeld.set(paneId, { processes, home, path: warm.path, proved: warm.at }); }
         // beside threads that are not its own helpers the screen must show this one
         if (warm.spawned.length > 0 && !warm.family) return inferredAmong(paneId, [warm.path], home, async () => [warm.path]);
         proofs?.set(warm.path, warm.id);
@@ -1257,6 +1290,7 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
       unprovedHeld.delete(paneId);
       warmHeld.delete(paneId);
       warmHeld.set(paneId, { family: held.spawned === undefined || spawnedFrom(held.name, held.spawned), spawned: held.spawned ?? [], proved: Date.now(), processes, home, name: held.name, id: held.id, path, pids: codexProcesses.map(({ pid }) => pid), starts, sig: heldSignature(held.name, layout.sessions), at: Date.now() });
+      lastHeld.set(paneId, { processes, home, path, proved: Date.now() });
       if (warmHeld.size > 64) warmHeld.delete(warmHeld.keys().next().value!);
       if (held.spawned !== undefined && !spawnedFrom(held.name, held.spawned)) return inferredAmong(paneId, [path], home, async () => [path]);
       proofs?.set(path, held.id);
@@ -1330,6 +1364,39 @@ async function transcriptPathAs(tipless: boolean, read: { tipped: boolean }, pan
   if (served !== null) {
     proofs?.set(served.path, served.identity);
     return { path: served.path, how: "held" };
+  }
+  if (process.platform === "win32" && !attached && cwd) {
+    const stuck = await stickyHeld(paneId, home, processes, codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote="))), {
+      now: Date.now(),
+      exists: (path) => existsSync(path),
+      newerThread: (proved) => {
+        let db: Database | undefined;
+        try {
+          db = openCodexStore(home).db;
+          return newerThreads(db, cwd, Math.floor(proved / 1000), null, paneId, home).length > 0;
+        } catch { return true; } finally { db?.close(); }
+      },
+      screen: async () => (await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }).catch(() => null))?.text ?? null,
+      unused: codexStartScreenUnused,
+      // the screen weighed against this pane's own rollout and the folder's recent ones: a /resume of another thread matches that one
+      matches: (screen, path) => {
+        let db: Database | undefined;
+        try {
+          db = openCodexStore(home).db;
+          const { where, params } = storedCwdCondition(cwd);
+          const own = (() => { try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; } })();
+          // its own rollout first: only a screen it does not match reads the folder's other threads
+          if (own.length > 0 && matchCodexTranscript(screen, own) === path) return path;
+          const others = db.query<{ rollout_path: string }, string[]>(`SELECT rollout_path FROM threads WHERE ${where} AND archived = 0 AND agent_role IS NULL${interactive(db)} ORDER BY updated_at DESC LIMIT 8`)
+            .all(...params).flatMap((row) => { const found = codexRolloutPath(row.rollout_path, home); return found === null || found === path ? [] : [found]; });
+          const candidates = [...own, ...others.flatMap((candidate) => {
+            try { return [{ path: candidate, text: codexHistoryTail(candidate, 1024 * 1024, home) }]; } catch { return []; }
+          })];
+          return matchCodexTranscript(screen, candidates);
+        } catch { return null; } finally { db?.close(); }
+      },
+    });
+    if (stuck !== null) return stuck;
   }
 
   let db: Database | undefined;
