@@ -6,6 +6,10 @@ export interface CardText {
   session: string | null;
   promptId: string;
   text: string;
+  /** the words of the question this card asks; absent on other cards */
+  question?: string;
+  /** the words of the question `text` was written for, where the card it shows on took it over from that one */
+  askedFor?: string;
 }
 
 type CardStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -20,9 +24,9 @@ function parseCardText(raw: string | null): CardText | undefined {
   try {
     const value: unknown = JSON.parse(raw);
     if (typeof value !== "object" || value === null) return undefined;
-    const { machineId, paneId, session, promptId, text } = value as Partial<CardText>;
+    const { machineId, paneId, session, promptId, text, question, askedFor } = value as Partial<CardText>;
     if (typeof machineId !== "string" || typeof paneId !== "string" || (session !== null && session !== undefined && typeof session !== "string") || typeof promptId !== "string" || typeof text !== "string") return undefined;
-    return { machineId, paneId, session: session ?? null, promptId, text };
+    return { machineId, paneId, session: session ?? null, promptId, text, ...(typeof question === "string" ? { question } : {}), ...(typeof askedFor === "string" ? { askedFor } : {}) };
   } catch {
     return undefined;
   }

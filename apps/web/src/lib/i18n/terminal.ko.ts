@@ -12,6 +12,8 @@ export const TERMINAL_KO: Record<string, string> = {
   "Paste text with line breaks?": "줄바꿈이 포함된 텍스트를 붙여넣을까요?",
   "Each line break can run a command in this terminal.": "이 터미널에서는 줄바꿈마다 명령이 실행될 수 있습니다.",
   "Not pasted. Remove control characters before pasting several lines.": "붙여넣지 않았습니다. 여러 줄을 붙여넣기 전에 제어 문자를 지워 주세요.",
+  "Answering: {hint}": "답하는 중: {hint}",
+  "Answer the open question first, then send this.": "열려 있는 질문에 먼저 답한 뒤 보내세요.",
   "Searching…": "검색 중…",
   "Pane changed. Search again.": "패널 내용이 변경되었습니다. 다시 검색하세요.",
   "Search moves the pane for every client.": "검색하면 연결된 모든 클라이언트의 패널 화면이 이동합니다.",
@@ -163,4 +165,5 @@ export const TERMINAL_KO: Record<string, string> = {
   "Not sent: the PC runs a different herdr now, so this message was moved to Recover unsent text.": "보내지 못했습니다: PC의 herdr가 바뀌어 이 메시지를 “보내지 않은 텍스트 복구”로 옮겼습니다.",
   "Not sent: the pane changed while the send waited. Your message stayed here.": "보내지 못했습니다: 기다리는 동안 창이 바뀌었습니다. 메시지는 여기에 남아 있습니다.",
   "Not sent: the message changed while it waited. Check it and send again.": "보내지 못했습니다: 기다리는 동안 메시지가 바뀌었습니다. 확인한 뒤 다시 보내세요.",
+  "Not sent: the question changed while it waited. Check it and send again.": "보내지 못했습니다: 기다리는 동안 질문이 바뀌었습니다. 확인한 뒤 다시 보내세요.",
 };

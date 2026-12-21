@@ -17,6 +17,7 @@ import { badgeClasses } from "./ui/Badge.tsx";
 import { cn } from "./ui/cn.ts";
 import { frameClasses, framePanelClasses } from "./ui/Frame.tsx";
 import { kbdClasses } from "./ui/Kbd.tsx";
+import { CONFIRM_SETTLE_MS } from "../lib/confirmSettle.ts";
 
 const PROMPT_HINT_CLASS = "prompt-card-hint flex-none m-0 px-[var(--space-2)] text-text-dim text-meta leading-[var(--lh-base)]";
 const PROMPT_OPTION_BASE =
@@ -36,6 +37,8 @@ export interface PromptCardProps {
   onPromptChanged(): void;
   onTextChange?(text: string, cardGone?: boolean): void;
   initialText?: string | undefined;
+  /** the words of the question before this one, which `initialText` was written for: said, so it is checked before it goes on */
+  answerKept?: string | undefined;
   onAnswered(toMessageBox: boolean): void;
   answered?: boolean;
   /** an option picked by a typed message, sent only on Confirm */
@@ -52,7 +55,7 @@ export interface PromptCardProps {
   onAnswerMayRemain?: () => void;
 }
 
-export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, initialText, onAnswered, answered = false, typedAnswer = null, onTypedAnswerDone, stale = false, refreshing = false, screenWords = null, context = null, watching = false, onAnswerMayRemain }: PromptCardProps) {
+export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, initialText, answerKept, onAnswered, answered = false, typedAnswer = null, onTypedAnswerDone, stale = false, refreshing = false, screenWords = null, context = null, watching = false, onAnswerMayRemain }: PromptCardProps) {
   const t = useT();
   const { answerPanePrompt } = useMachineApi();
   /** a Codex queued question (its answer typed into its own field) takes several lines */
@@ -76,11 +79,13 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
   const describedBy = (...ids: (string | undefined)[]): string | undefined => ids.filter((id) => id !== undefined).join(" ") || undefined;
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
-  const [error, setError] = useState<(UserError & { retry?: Omit<PromptAnswer, "pane_id" | "prompt_id"> | undefined }) | null>(null);
+  const [error, setError] = useState<(UserError & { retry?: Omit<PromptAnswer, "pane_id" | "prompt_id"> | undefined}) | null>(null);
   const [foldedByUser, setFoldedByUser] = useState(false);
   const folded = foldedByUser && typedAnswer?.option_index === undefined;
   const cardRef = useRef<HTMLElement | null>(null);
   const confirmRef = useRef<HTMLDivElement | null>(null);
+  // when a typed pick began to wait for Confirm: a press within CONFIRM_SETTLE_MS of it is a double press, not the person's
+  const confirmShownAt = useRef(0);
   // the control Enter or Space last went down on: the click that follows on it is that key's
   const keyed = useRef<EventTarget | null>(null);
   // and the button a pointer last went down on, with what it was: a click can misname its pointer
@@ -92,6 +97,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
   }, []);
 
   useEffect(() => {
+    confirmShownAt.current = Date.now();
     confirmRef.current?.scrollIntoView({ block: "nearest" });
   }, [typedAnswer]);
 
@@ -140,10 +146,18 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
         // an answer the queued question cannot take as written (a line too wide for its field, a control
         // character, spaces ending a line, a later line like an option): nothing was typed; the server says which
         setError({ message: t("This answer cannot be sent from here as written. Change it, or answer in the terminal."), detail: cause.detail });
-      } else if (cause instanceof ApiError && ((cause.status === 409 && cause.code === "prompt_changed") || (cause.status === 400 && cause.code === "invalid_answer"))) {
+      } else if (cause instanceof ApiError && cause.status === 400 && cause.code === "invalid_answer") {
+        // not a changed question: this one does not take that answer. Nothing to offer again, nothing carried on
+        setError({ message: t("This question does not take that answer: change it and send it again."), detail: null });
+        onPromptChanged();
+      } else if (cause instanceof ApiError && cause.status === 409 && cause.code === "prompt_changed") {
         // the notice above the message box tells what to check; a card with none to show it says it here
-        setError({ message: !mayRemain ? t("The question on screen changed; check it and answer again.")
-          : onAnswerMayRemain ? t("The answer could not be confirmed as sent.") : t("The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next."), detail: null });
+        // a typed answer is never dropped by a change: it stays in the box, goes on to the question that replaced this
+        // one (useChatPrompt), and is offered once more with one tap (never an option pick: another question's row 2 is another answer)
+        const keptText = !mayRemain && choice.custom_text !== undefined && choice.custom_text !== "" ? choice.custom_text : undefined;
+        setError({ message: !mayRemain ? keptText !== undefined ? t("The question changed. Your answer is kept: check the question, then send it again.") : t("The question on screen changed; check it and answer again.")
+          : onAnswerMayRemain ? t("The answer could not be confirmed as sent.") : t("The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next."), detail: null,
+          ...(keptText !== undefined ? { retry: { custom_text: keptText } } : {}) });
         onPromptChanged();
       } else {
         setError({ ...userErrorMessage(cause), retry: choice });
@@ -527,6 +541,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
           </div>
         </div>
       )}
+      {answerKept !== undefined && custom.trim() !== "" && <p className={cn(PROMPT_HINT_CLASS, "line-clamp-2")} title={t("You wrote this for: {question}. Check it fits this question, then send it.", { question: answerKept })}>{t("You wrote this for: {question}. Check it fits this question, then send it.", { question: answerKept })}</p>}
       {prompt.optional && !prompt.multi_select && (
         <button type="button" className="btn prompt-card-skip flex-none mx-[var(--space-2)]" disabled={held} aria-describedby={watchDescribed} title={watchReason} onClick={(event) => void answer({ custom_text: "" }, event)}>
           {t("Skip question")}
@@ -536,7 +551,7 @@ export function PromptCard({ paneId, prompt, onPromptChanged, onTextChange, init
         <div className="prompt-card-confirm flex-none sticky bottom-[var(--space-3)] z-[1] flex flex-wrap items-center gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)] border border-accent rounded-xl bg-surface-frame-panel text-text-strong text-sm shadow-[0_var(--space-3)_0_var(--surface-well),0_calc(-1*var(--space-2))_var(--space-2)_var(--surface-well)]" role="alert" ref={confirmRef}>
           <span className="prompt-card-confirm-text flex-[1_1_12em] min-w-0 max-h-[2lh] overflow-y-auto overscroll-contain leading-[var(--lh-base)] [overflow-wrap:anywhere]">{t("Send {answer}?", { answer: `${typedAnswer.option_index + 1}. ${words.label(typedAnswer.option_index)}` })}</span>
           <span className="prompt-card-confirm-actions flex-none flex gap-[var(--space-2)] ml-auto">
-            <button type="button" className="btn btn-primary" disabled={held} aria-describedby={watchDescribed} title={watchReason} onClick={(event) => void answer(typedAnswer, event).then((current) => { if (current) onTypedAnswerDone?.(); })}>{t("Confirm")}</button>
+            <button type="button" className="btn btn-primary" disabled={held} aria-describedby={watchDescribed} title={watchReason} onClick={(event) => { if (Date.now() - confirmShownAt.current < CONFIRM_SETTLE_MS) return; void answer(typedAnswer, event).then((current) => { if (current) onTypedAnswerDone?.(); }); }}>{t("Confirm")}</button>
             <button type="button" className="btn" disabled={pending} onClick={() => onTypedAnswerDone?.()}>{t("Cancel")}</button>
           </span>
         </div>

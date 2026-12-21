@@ -41,11 +41,17 @@ export function useChatPrompt({
   useEffect(() => {
     const promptKey = paneStorageId(machineId, paneId);
     // (the same question asked by another session is another question: its card does not get the text)
-    const keepCardText = (shown: string | null, session: string | null): void => {
+    const keepCardText = (shown: InteractivePrompt | null, session: string | null): void => {
       const typed = getMemoryCardText(promptKey);
-      if (typed === undefined || (typed.promptId === shown && typed.session === session)) return;
+      if (typed === undefined || (typed.promptId === (shown?.id ?? null) && typed.session === session)) return;
+      // a question that replaces a question takes the text over, naming the one it was written for, once: it never
+      // goes on to a later card. Anything else gets it into the message box
+      if (shown?.kind === "question" && typed.question !== undefined && typed.askedFor === undefined && typed.session === session && typed.text.trim() !== "") {
+        setCardText(promptKey, { ...typed, promptId: shown.id, question: shown.question || shown.title, askedFor: typed.question });
+        return;
+      }
       setCardText(promptKey, null);
-      if (typed.text.trim() !== "") composerDrafts.restorePending(composerDraftKey(promptKey), typed.text);
+      if (typed.text.trim() !== "") composerDrafts.restorePending(composerDraftKey(promptKey), typed.text, true);
     };
     if (promptGone) { lastPrompts.delete(promptKey); keepCardText(null, null); setPrompt(null); }
     if (!pollPrompt) { setPromptStale(false); failedPromptReads.current = 0; setRestored(null); onSuggestionRef.current?.(paneId, null); onRestoredRef.current?.(paneId, null); return; }
@@ -81,7 +87,7 @@ export function useChatPrompt({
               quick = true;
               return;
             }
-            keepCardText(next.prompt?.id ?? null, session);
+            keepCardText(next.prompt, session);
             setPrompt((current) => polledPrompt(current, next.prompt));
             if (next.prompt === null) lastPrompts.delete(promptKey); else lastPrompts.set(promptKey, { machineId, session, prompt: next.prompt });
             finishReflowRead();

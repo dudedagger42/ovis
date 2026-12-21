@@ -26,13 +26,17 @@ const props = (card: string | null, result: ReturnType<ComposerProps["onSend"]>)
   ({ paneId: pane, agent: "claude", agentStatus: "blocked", connected: true, autoFocus: false, answerHint: card === null ? null : CARD, card: card === null ? null : { id: card, refusal: REFUSAL }, onSend: () => result, onAbort() {}, onUploadImage: async () => "" });
 const shownNote = () => page.container.querySelector(".composer-note-text")?.textContent ?? null;
 
-async function send(value: string): Promise<void> {
-  const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
-  await page.type(box, value);
+async function enter(box: HTMLTextAreaElement): Promise<void> {
   await act(async () => {
     const event = new page.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, keyCode: 13 });
     Reflect.apply(box.dispatchEvent, box, [event]);
   });
+}
+
+async function send(value: string): Promise<void> {
+  const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
+  await page.type(box, value);
+  await enter(box);
 }
 
 it("drops the refusal of a reply that was none of a card's options once the card is answered", async () => {
@@ -206,4 +210,41 @@ it("gives a Take it back refused over held input no Discard held input and send,
   expect(shownNote()).toBe(held.note);
   expect(action("Discard held input and send")).toBeUndefined();
   expect(discarded).toEqual([]);
+});
+
+it("does not send a draft as the answer to a question that appeared after it was written, until Send is pressed again", async () => {
+  const sends: string[] = [];
+  const onSend: ComposerProps["onSend"] = (text) => { sends.push(text); return true; };
+  await page.render(<Composer {...props(null, true)} onSend={onSend} />);
+  const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
+  await page.type(box, "stop, leave prod alone");
+  await page.render(<Composer {...props(null, true)} onSend={onSend} card={{ id: "q1", refusal: REFUSAL, takesText: true }} />);
+  await enter(box);
+  expect(sends).toEqual([]);
+  expect(shownNote()).toContain("A new question appeared");
+  await enter(box);
+  expect(sends).toEqual(["stop, leave prod alone"]);
+});
+
+it("still warns when the draft was edited after the question appeared, or the question was replaced, and not once the box was emptied", async () => {
+  const sends: string[] = [];
+  const onSend: ComposerProps["onSend"] = (text) => { sends.push(text); return true; };
+  const asking = (id: string) => <Composer {...props(null, true)} onSend={onSend} card={{ id, refusal: REFUSAL, takesText: true }} />;
+  await page.render(<Composer {...props(null, true)} onSend={onSend} />);
+  const box = page.one<HTMLTextAreaElement>("textarea.composer-text");
+  await page.type(box, "stop, don't dep");
+  await page.render(asking("q1"));
+  await page.type(box, "stop, don't deploy");
+  await enter(box);
+  expect(sends).toEqual([]);
+  expect(shownNote()).toContain("A new question appeared");
+  await page.render(asking("q2"));
+  await page.type(box, "stop, don't deploy it");
+  await enter(box);
+  expect(sends).toEqual([]);
+  await page.render(asking("q3"));
+  await page.type(box, "");
+  await page.type(box, "teal");
+  await enter(box);
+  expect(sends).toEqual(["teal"]);
 });

@@ -12,6 +12,8 @@ export const TERMINAL_JA: Record<string, string> = {
   "Paste text with line breaks?": "改行を含むテキストを貼り付けますか？",
   "Each line break can run a command in this terminal.": "このターミナルでは、改行ごとにコマンドが実行される可能性があります。",
   "Not pasted. Remove control characters before pasting several lines.": "貼り付けませんでした。複数行を貼り付ける前に制御文字を削除してください。",
+  "Answering: {hint}": "回答中: {hint}",
+  "Answer the open question first, then send this.": "先に開いている質問に答えてから送信してください。",
   "Searching…": "検索中…",
   "Pane changed. Search again.": "ペインの内容が変わりました。再検索してください。",
   "Search moves the pane for every client.": "検索すると接続中の全クライアントのペイン画面が移動します。",
@@ -163,4 +165,5 @@ export const TERMINAL_JA: Record<string, string> = {
   "Not sent: the PC runs a different herdr now, so this message was moved to Recover unsent text.": "未送信: PCの herdr が変わったため、このメッセージは「未送信のテキストを復元」に移しました。",
   "Not sent: the pane changed while the send waited. Your message stayed here.": "未送信: 待っている間にペインが変わりました。メッセージはここに残っています。",
   "Not sent: the message changed while it waited. Check it and send again.": "未送信: 待っている間にメッセージが変わりました。確認してからもう一度送信してください。",
+  "Not sent: the question changed while it waited. Check it and send again.": "未送信: 待っている間に質問が変わりました。確認してからもう一度送信してください。",
 };

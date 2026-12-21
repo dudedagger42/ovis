@@ -104,7 +104,7 @@ export interface ComposerProps {
   metadata?: ConversationMetadata | null;
   answerHint?: string | null;
   /** the question card open now: its prompt's id, and the refusal a send gets for a reply that is none of its options, which goes with it */
-  card?: { id: string; refusal: string } | null;
+  card?: { id: string; refusal: string; /** typed text is its answer as it stands */ takesText?: boolean } | null;
   waitingAnswer?: { confirm(): Promise<boolean | string>; cancel(): void } | null;
   /** what the agent suggests typing next (the grey text in Claude's, gjc's or omp's empty input): the placeholder, taken with Tab */
   suggestion?: string | null;
@@ -349,6 +349,16 @@ export function Composer({
     cardNote.current = { note: result, card: askedOf.id };
     return true;
   };
+  // the box held text when a question appeared or replaced another: it was not written for it, however it is edited
+  // since, until the warning has said so or the box is emptied
+  const unasked = useRef(false);
+  const seenCard = useRef(card?.id);
+  useLayoutEffect(() => {
+    if (seenCard.current === card?.id) return;
+    seenCard.current = card?.id;
+    if (card?.takesText === true && textRef.current.trim() !== "") unasked.current = true;
+  }, [card?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- a card is its id
+  useLayoutEffect(() => { if (text.trim() === "") unasked.current = false; }, [text]);
   // as it is now: its refusal is in the language the page shows now
   useEffect(() => { openCard.current = card; });
   useEffect(() => {
@@ -683,6 +693,16 @@ export function Composer({
     overHeldRef.current = overHeld;
     if (composingRef.current) return false;
     if (viewOnly || !(connected || reconnecting) || uploading || roomless || sending || (text.trim().length === 0 && carried.length === 0)) return false;
+    // an answer carries words only: the images stay in the box, with the text
+    if (openCard.current !== null && !hold && attachments.length > 0) {
+      setNote(t("Images can't go in an answer."));
+      return false;
+    }
+    if (openCard.current?.takesText === true && !hold && unasked.current) {
+      unasked.current = false;
+      setNote(t("A new question appeared after you wrote this. Check it, then send again to answer it."));
+      return false;
+    }
     if (origin !== undefined && origin !== thread) {
       setNote(t("This draft belongs to another Codex conversation. Switch back or edit it to send it here."));
       return false;

@@ -161,7 +161,7 @@ describe("an answer refused after its text was typed into the agent (answer_type
     options: [{ label: "Type something", description: null }], multi_select: false, custom_option_index: 0 };
   const shortWords = "The answer could not be confirmed as sent.";
   const typedWords = "The answer could not be confirmed as sent. A draft may be left in Codex's input: check it before you send anything next.";
-  const changedWords = "The question on screen changed; check it and answer again.";
+  const changedWords = "The question changed. Your answer is kept: check the question, then send it again.";
   const refusal = (answerTyped: boolean, status = 409, code = "prompt_changed") => new ApiError("/api/pane/prompt/answer", status, "changed", code, null, false, answerTyped);
   const sendTyped = async (root: () => HTMLElement) => {
     await page.type(page.one<HTMLInputElement>("input"), "my own words");
@@ -188,6 +188,54 @@ describe("an answer refused after its text was typed into the agent (answer_type
     });
   });
 
+  it("keeps a typed answer when the question changed (in the box and held), and offers a plain Retry", async () => {
+    const changed: true[] = [];
+    let held = "";
+    await withFailingCard(prompt, async ({ sent, root, settle, update }) => {
+      await update({ onPromptChanged: () => { changed.push(true); }, onTextChange: (text) => { held = text; } });
+      await sendTyped(root);
+      await settle(refusal(false));
+      expect(changed).toEqual([true]);
+      // held for the card, which is where the question replacing this one takes it from
+      expect(held).toBe("my own words");
+      expect(page.one<HTMLInputElement>("input").value).toBe("my own words");
+      const again = [...root().querySelectorAll("button")].filter((node) => node.textContent?.trim() === "Retry");
+      expect(again).toHaveLength(1);
+      await act(async () => { again[0]!.click(); });
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toMatchObject({ custom_text: "my own words" });
+    });
+  });
+
+  it("shows an answer carried to the replacement card in its box, with the old question beside it", async () => {
+    await withFailingCard(prompt, async ({ root }) => {
+      expect(page.one<HTMLInputElement>("input").value).toBe("my own words");
+      expect(root().textContent).toContain("You wrote this for: Which color?");
+    }, { initialText: "my own words", answerKept: "Which color?" });
+  });
+
+  it("ignores a Confirm pressed within 400 ms of the pick waiting, then takes the next", async () => {
+    const picks: InteractivePrompt = { ...prompt, kind: "approval", options: [{ label: "Red", description: null }, { label: "Other", description: null }], custom_option_index: null };
+    await withFailingCard(picks, async ({ sent, root }) => {
+      const confirm = () => [...root().querySelectorAll("button")].find((node) => node.textContent?.trim() === "Confirm")!;
+      await act(async () => { confirm().click(); });
+      expect(sent).toHaveLength(0);
+      await act(async () => { await new Promise((done) => setTimeout(done, 450)); });
+      await act(async () => { confirm().click(); });
+      expect(sent).toHaveLength(1);
+    }, { typedAnswer: { option_index: 0 } });
+  });
+
+  it("never offers an option pick again on a question that changed", async () => {
+    const picks: InteractivePrompt = { ...prompt, options: [{ label: "Red", description: null }, { label: "Other", description: null }], custom_option_index: 1 };
+    await withFailingCard(picks, async ({ root, settle }) => {
+      await act(async () => { [...root().querySelectorAll("button")].find((node) => node.textContent?.includes("Red"))!.click(); });
+      await settle(refusal(false));
+      expect(root().textContent).toContain("The question on screen changed; check it and answer again.");
+      expect([...root().querySelectorAll("button")].some((node) => node.textContent?.trim() === "Retry")).toBe(false);
+    });
+  });
+
   it("keeps the whole warning on a card that has no notice to show it", async () => {
     await withFailingCard(prompt, async ({ root, settle }) => {
       await sendTyped(root);
@@ -203,7 +251,8 @@ describe("an answer refused after its text was typed into the agent (answer_type
       await sendTyped(root);
       await settle(refusal(true, 400, "invalid_answer"));
       expect(told).toEqual([]);
-      expect(root().textContent).toContain(changedWords);
+      expect(root().textContent).toContain("This question does not take that answer");
+      expect([...root().querySelectorAll("button")].some((node) => node.textContent?.trim() === "Retry")).toBe(false);
       expect(root().textContent).not.toContain(shortWords);
     });
   });

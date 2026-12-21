@@ -1016,3 +1016,130 @@ it("sends a quick reply that waited, whatever the box holds, and hands on the cl
     expect(live.calls[1]?.[11]).toEqual({ overHeld: true });
   } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); composerDrafts.set(box, "", "replace"); }
 });
+
+function queuedQuestion(over: Partial<InteractivePrompt> = {}): InteractivePrompt {
+  return {
+    id: "q1", agent: "codex", kind: "question", title: "Question", question: "Which color?", body: null, options: [
+      { label: "Red", description: null }, { label: "Green", description: null }, { label: "Other", description: null },
+    ], custom_option_index: 2, default_option_index: null, multi_select: false, queued: "collapsed", ...over,
+  } as InteractivePrompt;
+}
+
+it("a message sent while a Codex question is open, queued or held in the terminal, answers it", async () => {
+  for (const queued of ["collapsed", "open"] as const) {
+    const answers: unknown[] = [], submitted: string[] = [];
+    const actions = sends("qpane", { ok: true }, [], {
+      agent: "codex", heldByOpenQueue: queued === "open", answering: queuedQuestion({ queued }),
+      answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+      setPendingAnswer: () => {}, setPromptRefresh: () => {},
+      submitComposerMessage: (text) => { submitted.push(text); return Promise.resolve({ ok: true }); },
+    });
+    expect(await actions.composerSend("teal please")).toBe(true);
+    expect(await actions.composerSend("2")).toBe(true);
+    // an option picked by a word waits for the card's Confirm: nothing went for it
+    expect(answers).toEqual([{ pane_id: "qpane", prompt_id: "q1", custom_text: "teal please" }]);
+    // never a message typed into the agent
+    expect(submitted).toEqual([]);
+  }
+});
+
+it("a question with no typed-answer row refuses a message plainly and sends nothing", async () => {
+  const answers: unknown[] = [], submitted: string[] = [];
+  const actions = sends("qpane2", { ok: true }, [], {
+    agent: "codex", answering: (({ queued: _queued, ...rest }) => rest)(queuedQuestion({ custom_option_index: null })),
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    submitComposerMessage: (text) => { submitted.push(text); return Promise.resolve({ ok: true }); },
+  });
+  const refusal = await actions.composerSend("something else");
+  expect(typeof refusal).toBe("string");
+  expect(refusal).toContain("Your text is kept");
+  expect(answers).toEqual([]);
+  expect(submitted).toEqual([]);
+});
+
+it("a question that changed under an answer says it changed and keeps the answer to offer again", async () => {
+  const { ApiError } = await import("@ovis/sdk/host");
+  const actions = sends("qpane3", { ok: true }, [], {
+    agent: "codex", answering: queuedQuestion(), t: (text: string) => text,
+    answerPanePrompt: () => Promise.reject(new ApiError("/api/pane/prompt/answer", 409, "changed", "prompt_changed", null, false, false)),
+    setPendingAnswer: () => {}, setPromptRefresh: () => {},
+  });
+  const result = await actions.composerSend("teal please");
+  expect(typeof result).toBe("string");
+  expect(result).toContain("changed");
+});
+
+it("a main-box option pick waits for the card's Confirm, free text does not", async () => {
+  const answers: unknown[] = [], pending: unknown[] = [];
+  const actions = sends("qpane5", { ok: true }, [], {
+    agent: "codex", answering: queuedQuestion(),
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    setPendingAnswer: (answer) => { pending.push(answer); }, setPromptRefresh: () => {},
+  });
+  expect(await actions.composerSend("Green")).toBe(true);
+  expect(answers).toEqual([]);
+  expect(pending).toEqual([{ pane: "qpane5", promptId: "q1", answer: { option_index: 1 } }]);
+  await actions.composerSend("teal");
+  expect(answers).toEqual([{ pane_id: "qpane5", prompt_id: "q1", custom_text: "teal" }]);
+});
+
+for (const [name, queued, heldByOpenQueue, reaches] of [["collapsed", "collapsed", false, 1], ["open in the terminal", "open", true, 0]] as const) {
+  it(`Send now on a held row while a question is ${name} ${reaches === 1 ? "is left to the host" : "says why it did not go"}`, async () => {
+    const saved = savedStorage();
+    const pane = `steer-${name.length}`, owner = paneStorageId("local", pane), calls: unknown[][] = [];
+    const message = { id: `steer-${name.length}`, request_id: 1, text: "stop", state: "held" as const, created_at: "2026-10-28T00:00:00Z" };
+    const submitComposerMessage = ((...args: unknown[]) => { calls.push(args); return Promise.resolve({ ok: true } as const); }) as ComposerSendsDeps["submitComposerMessage"];
+    try {
+      new PendingMessageStore(() => saved.storage).accept(owner, message, "earlier");
+      pendingMessages.publish(owner, [], [{ id: message.id, outcome: "held", resumed: true, until: Date.now() + 60_000 }], "receipt");
+      await sends(pane, { ok: true }, [], { agent: "pi", answering: queuedQuestion({ queued }), heldByOpenQueue, t: (text: string) => text, pendingScopeRef: { current: "now" }, submitComposerMessage }).actOnPending(message.id, "steer");
+      expect(calls).toHaveLength(reaches);
+      if (reaches === 0) expect(JSON.stringify(pendingMessages.read(owner)[0])).toContain("Answer the open question first");
+    } finally {
+      pendingMessages.removeCopy(owner, message.id);
+      saved.restore();
+    }
+  });
+}
+
+it("a Confirm within 400 ms of a typed pick waiting is ignored, a later one sends it", async () => {
+  const answers: unknown[] = [];
+  const pick = { pane: "qpane6", promptId: "q1", answer: { option_index: 1 } };
+  const actions = sends("qpane6", { ok: true }, [], {
+    agent: "codex", answering: queuedQuestion(), pendingAnswer: pick,
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    setPendingAnswer: () => {}, setPromptRefresh: () => {},
+  });
+  await actions.composerSend("Green");
+  expect(await actions.waitingAnswer!.confirm()).toBe(false);
+  expect(answers).toEqual([]);
+  await new Promise((done) => setTimeout(done, 450));
+  expect(await actions.waitingAnswer!.confirm()).toBe(true);
+  expect(answers).toEqual([{ pane_id: "qpane6", prompt_id: "q1", option_index: 1 }]);
+});
+
+it("refuses a waited send when the question it was typed over changed, appeared or went during the wait", async () => {
+  const pane = "awaiting-card";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed");
+  const answers: unknown[] = [];
+  const asked = (id: string) => queuedQuestion({ id });
+  const live = await liveSends(pane, {
+    agent: "codex", codexTarget: null,
+    answerPanePrompt: (answer) => { answers.push(answer); return Promise.resolve({}); },
+    setPendingAnswer: () => {}, setPromptRefresh: () => {},
+  });
+  try {
+    for (const [before, after] of [["q1", "q2"], [null, "q1"], ["q1", null]] as const) {
+      const later = Promise.withResolvers<"same" | "different" | "timeout">();
+      named.mockReturnValue(later.promise);
+      await live.render({ answering: before === null ? null : asked(before) });
+      const sent = live.send("teal please") as Promise<unknown>;
+      await live.render({ answering: after === null ? null : asked(after) });
+      later.resolve("same");
+      expect(await sent).toContain("the question changed");
+    }
+    expect(answers).toEqual([]);
+    expect(live.calls).toEqual([]);
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
+});

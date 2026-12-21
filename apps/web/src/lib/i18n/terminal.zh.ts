@@ -12,6 +12,8 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Paste text with line breaks?": "要粘贴包含换行符的文本吗？",
   "Each line break can run a command in this terminal.": "在此终端中，每次换行都可能执行一条命令。",
   "Not pasted. Remove control characters before pasting several lines.": "未粘贴。请在粘贴多行文本前移除控制字符。",
+  "Answering: {hint}": "回答中：{hint}",
+  "Answer the open question first, then send this.": "请先回答打开的问题，再发送此内容。",
   "Searching…": "搜索中…",
   "Pane changed. Search again.": "窗格内容已更改，请重新搜索。",
   "Search moves the pane for every client.": "搜索会移动所有已连接客户端的窗格视图。",
@@ -163,4 +165,5 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Not sent: the PC runs a different herdr now, so this message was moved to Recover unsent text.": "未发送：此电脑的 herdr 已更换，这条消息已移到“恢复未发送的文本”。",
   "Not sent: the pane changed while the send waited. Your message stayed here.": "未发送：等待期间窗格已更改。消息仍保留在这里。",
   "Not sent: the message changed while it waited. Check it and send again.": "未发送：等待期间消息已更改。请检查后再发送。",
+  "Not sent: the question changed while it waited. Check it and send again.": "未发送：等待期间问题已更改。请检查后再发送。",
 };

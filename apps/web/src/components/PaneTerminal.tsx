@@ -813,10 +813,11 @@ export function PaneTerminal({
   const keyboardShown = useSyncExternalStore(keyboardControl.subscribe, keyboardUp, () => false);
 
   // While the agent runs, append to its held messages. Each requires an explicit send.
-  // a question in Codex's queue leaves the composer alone: Codex keeps working, and a
-  // message ("stop, don't touch prod") must reach it, not become the answer; its card answers it
+  // an open question takes what is sent from the message box as its answer, Codex's queued ones too (what is typed
+  // while a card is up answers it, and is not a new message): a reply that is one of its options picks it, any other
+  // text is its own-answer row, and a question with none refuses it and keeps the text (answerRefusal)
   // a fallback card is answered with its own buttons: what the user types still goes to the agent
-  const answering = chatView && chatPrompt !== null && chatPrompt.pane === paneId && !chatPrompt.value.queued && !chatPrompt.value.fallback ? chatPrompt.value : null;
+  const answering = chatView && chatPrompt !== null && chatPrompt.pane === paneId && !chatPrompt.value.fallback ? chatPrompt.value : null;
   const refreshingApproval = approvalReflow.pane === paneId && approvalReflow.pending;
   const answerPending = answering !== null && (chatPrompt?.answered === true || refreshingApproval);
   // ...and while it is open in the terminal it holds the input: nothing is sent into it
@@ -1103,7 +1104,7 @@ export function PaneTerminal({
         connected={connected}
         agent={agent}
         agyBackground={agyBackground}
-        blocked={held || secretActive || ended || heldByOpenQueue || answering !== null}
+        blocked={held || secretActive || ended || heldByOpenQueue || (answering !== null && answering.queued !== "collapsed")}
         unsaved={pendingMessages.isUnsaved(queueOwner)}
         isBusy={(id) => pendingMessages.isBusy(queueOwner, id)}
         onSendNow={(id) => actOnPending(id, "steer")}
@@ -1131,8 +1132,9 @@ export function PaneTerminal({
           reconnecting={!connected && !held && connectedBefore}
           connectedBefore={connectedBefore}
           answerHint={viewOnly ? t("View only") : answering === null ? null
-            : pendingAnswer?.promptId === answering.id ? t("Confirm your answer in the card above, or type another…") : answerHint(answering)}
-          card={answering === null ? null : { id: answering.id, refusal: answerRefusal(answering) }}
+            : pendingAnswer?.promptId === answering.id ? t("Confirm your answer in the card above, or type another…")
+            : answering.kind === "question" ? t("Answering: {hint}", { hint: answerHint(answering) }) : answerHint(answering)}
+          card={answering === null ? null : { id: answering.id, refusal: answerRefusal(answering), takesText: answering.kind === "question" }}
           suggestion={chatPrompt?.pane !== paneId && chatSuggestion?.pane === paneId ? chatSuggestion.value : null}
           restored={chatPrompt?.pane !== paneId && chatRestored?.pane === paneId ? chatRestored.value : null}
           notices={composerNotices}

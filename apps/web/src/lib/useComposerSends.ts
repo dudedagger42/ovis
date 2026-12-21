@@ -18,6 +18,7 @@ import type { MachineSession } from "./machineSession.ts";
 import { currentComposerTarget } from "./liveSessions.ts";
 import { canQueueText, checkQueueEditor, isPlainCodexText } from "../../../../packages/protocol/submit.ts";
 import { timingPaint } from "./deviceTimings.ts";
+import { CONFIRM_SETTLE_MS } from "./confirmSettle.ts";
 
 export interface ComposerSendsDeps {
   /** a typed answer whose sending could not be confirmed after its text may have been typed (`answer_typed`): the PC
@@ -97,11 +98,13 @@ export function useComposerSends(deps: ComposerSendsDeps) {
     );
   }, [answerPanePrompt, machineId, onAnswerMayRemain, setPendingAnswer, setPromptRefresh, t]);
 
+  // when a typed pick was set to wait: a Confirm within CONFIRM_SETTLE_MS of it is two fast Enters or a keyboard firing twice
+  const pendingSetAt = useRef(0);
   const waitingAnswer = useMemo(() => {
     if (answerPending || paneId === null || answering === null || pendingAnswer === null || pendingAnswer.pane !== paneId || pendingAnswer.promptId !== answering.id) return null;
     const pane = paneId, choice = pendingAnswer.answer;
     return {
-      confirm: (): Promise<boolean | string> => sendAnswer(pane, answering, choice),
+      confirm: (): Promise<boolean | string> => Date.now() - pendingSetAt.current < CONFIRM_SETTLE_MS ? Promise.resolve(false) : sendAnswer(pane, answering, choice),
       cancel: (): void => setPendingAnswer(null),
     };
   }, [answering, answerPending, paneId, pendingAnswer, sendAnswer, setPendingAnswer]);
@@ -120,8 +123,9 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       if (agent === "claude" && !claudeTarget) return submitNote("session_target_unsupported", "", agent);
       if (selected && !current()) return submitNote("pending_target_changed", "");
       if (pane !== null && answerPending) return false;
-      // Codex's queue open in the terminal holds the input: a message would become the answer
-      if (pane !== null && heldByOpenQueue) {
+      // Codex's queue open in the terminal holds the input, and a message typed into it would become its answer:
+      // the open question is answered from here (below), so only a message that is not an answer is held back
+      if (pane !== null && heldByOpenQueue && (answering === null || hold || withheld !== undefined)) {
         return t("Codex has a question open in the terminal: answer it above, or close it there (alt+↓) to message Codex.");
       }
       // Send it: the draft a refusal named goes as the message, over itself (the server clears it, then
@@ -134,7 +138,9 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         // never typed into the agent's menu: only as one of its options, or its own reply row
         const choice = answerFromText(answering, text);
         if (choice === null) return answerRefusal(answering);
-        if (needsConfirmation(answering, choice)) {
+        // a typed option is never sent on a word: a "2" or a "yes" picks it for good, so the card's Confirm asks first
+        if (needsConfirmation(answering, choice) || (choice.option_index !== undefined && answering.kind === "question")) {
+          pendingSetAt.current = Date.now();
           setPendingAnswer({ pane, promptId: answering.id, answer: choice });
           return true;
         }
@@ -262,9 +268,9 @@ export function useComposerSends(deps: ComposerSendsDeps) {
   );
 
   // a send that waited goes through the newest render's closure: the pane's session, agent and state follow the herdr's name
-  const latest = useRef({ send: sendWhenNamed, agent, ready: (_pane: string | null): boolean => true });
+  const latest = useRef({ send: sendWhenNamed, agent, card: answering?.id ?? null, ready: (_pane: string | null): boolean => true });
   latest.current = {
-    send: sendWhenNamed, agent,
+    send: sendWhenNamed, agent, card: answering?.id ?? null,
     ready: (pane) => {
       if (pane === null || (agent !== "claude" && agent !== "codex" && agent !== "opencode")) return true;
       const target = claudeTarget ?? codexTarget ?? openCodeTarget;
@@ -280,6 +286,8 @@ export function useComposerSends(deps: ComposerSendsDeps) {
   const composerSend = useCallback((text: string, clearDraft?: string, sendAnyway = false, agentOnly = false, now = false, hold = false, withheld?: "send" | "take_back", ungated = false, overHeld = false): ReturnType<typeof sendWhenNamed> => {
     const clicked: Clicked = { wall: Date.now(), perf: performance.now(), ...(overHeld ? { overHeld } : {}) };
     const showedAgent = latest.current.agent !== null;
+    // the question open at the click: what was typed answers that one, or none
+    const askedAtClick = latest.current.card;
     // Send anyway, on the note of a wait that timed out: this message only, the stored state left as it is
     if (ungated || !paneLifetimes.awaiting(machineId)) {
       return latest.current.send(text, clearDraft, sendAnyway, agentOnly, now, hold, withheld, ungated && showedAgent ? { ...clicked, agentOnly: true } : clicked);
@@ -312,6 +320,8 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       }
       // the pane gone, or the box emptied or edited since the click: what was asked for is not what is in front of the user
       if (paneRef.current !== pane) return t("Not sent: the pane changed while the send waited. Your message stayed here.");
+      // a hold, Send it and Take it back are never an answer
+      if (!hold && withheld === undefined && latest.current.card !== askedAtClick) return t("Not sent: the question changed while it waited. Check it and send again.");
       if (fromBox && boxText() !== norm(text)) return t("Not sent: the message changed while it waited. Check it and send again.");
       return latest.current.send(text, clearDraft, sendAnyway, agentOnly, now, hold, withheld, { ...clicked, waited: true, ...(showedAgent ? { agentOnly: true } : {}) });
     });
@@ -339,7 +349,13 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       let hideLocally = false;
       // Editing needs this connection's withdrawal authority, not just a saved held copy.
       if (action === "edit" && (!message.serverOwned || message.state !== "queued" && message.state !== "held" || message.resendInFlight)) return;
-      if (action === "steer" && (message.state === "uncertain" || !socket?.connected || heldRef.current || secretRef.current !== null || observeRef.current || ended || heldByOpenQueue || answering !== null)) return;
+      if (action === "steer" && (message.state === "uncertain" || !socket?.connected || heldRef.current || secretRef.current !== null || observeRef.current || ended)) return;
+      // a question open in the terminal takes what is typed as its answer: said on the row, never a silent nothing. A
+      // collapsed Codex question leaves the input alone, so Send now is left to the PC
+      if (action === "steer" && (heldByOpenQueue || (answering !== null && answering.queued !== "collapsed"))) {
+        pendingMessages.fail(owner, id, { code: "question_open", message: t("Answer the open question first, then send this.") }, false);
+        return;
+      }
       if (message.serverOwned && !pendingMessages.isOwned(owner, id, scope)) return;
       // keys held back in the terminal draft would run in front of the message: the server pastes a
       // server-owned row's text and sends Enter without looking for a partial line (only Claude's box

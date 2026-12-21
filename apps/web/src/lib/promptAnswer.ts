@@ -145,6 +145,10 @@ export function answerHint(prompt: InteractivePrompt): string {
 }
 
 export function answerRefusal(prompt: InteractivePrompt): string {
+  // said plainly: the agent's question takes no typed answer, so the text stays in the box and goes nowhere
+  if (prompt.kind === "question" && prompt.custom_option_index === null && !prompt.multi_select) {
+    return t("This question takes one of its options, not typed text: type {range}. Your text is kept.", { range: range(prompt) });
+  }
   return prompt.multi_select
     ? t("Choose with the option numbers above, e.g. 1 3.")
     : t("Choose one of the options above: type {range}.", { range: range(prompt) });

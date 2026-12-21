@@ -287,10 +287,15 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       return;
     }
     if (cardGone || promptNow.current?.id !== promptId) {
-      if (text.trim() !== "") composerDrafts.restorePending(composerDraftKey(key), text);
+      if (text.trim() !== "") composerDrafts.restorePending(composerDraftKey(key), text, true);
       return;
     }
-    const typed = { machineId, paneId, session: sessionRef.current, promptId, text };
+    // a question's words go with its text, to name it beside the text on a question that replaces it
+    const asked = promptNow.current?.kind === "question" ? { question: promptNow.current.question || promptNow.current.title } : {};
+    // the old question stays named on the text it was taken over from: a send that fails hands the text back here
+    const held = heldCardTextFor(key);
+    const named = held?.promptId === promptId && held.session === sessionRef.current && held.askedFor !== undefined ? { askedFor: held.askedFor } : {};
+    const typed = { machineId, paneId, session: sessionRef.current, promptId, text, ...asked, ...named };
     setCardText(key, typed);
   };
   const promptOccurrence = useRef<{ of: InteractivePrompt | null; count: number }>({ of: null, count: 0 });
@@ -1018,7 +1023,7 @@ export const ChatView = memo(function ChatView({ paneId, presentationKey, finish
       input card, where PaneTerminal keeps its place. The prompt itself (its poll, the answer, the
       re-read) stays here. */}
   {prompt !== null && promptDock !== null && createPortal(
-    <PromptCard key={promptOccurrence.current.count} paneId={paneId} prompt={prompt} {...(onAnswerMayRemain ? { onAnswerMayRemain: () => onAnswerMayRemain(machineId, paneId) } : {})} context={promptContext} watching={watching} answered={answeredPrompt === prompt.id} refreshing={refreshingApproval} stale={promptStale} screenWords={screenWordsToShow(prompt, state.source === "conversation" ? state.turns : [])} typedAnswer={pendingAnswer?.promptId === prompt.id ? pendingAnswer.answer : null} onTypedAnswerDone={() => onPendingAnswerDone?.(paneId, prompt.id)} onPromptChanged={() => setPromptPollKey((key) => key + 1)} initialText={heldCardText?.promptId === prompt.id && heldCardText.session === agentSession ? heldCardText.text : undefined} onTextChange={(text, cardGone) => trackCardText(prompt.id, cardLifetime, text, cardGone)} onAnswered={(toMessageBox) => {
+    <PromptCard key={promptOccurrence.current.count} paneId={paneId} prompt={prompt} {...(onAnswerMayRemain ? { onAnswerMayRemain: () => onAnswerMayRemain(machineId, paneId) } : {})} context={promptContext} watching={watching} answered={answeredPrompt === prompt.id} refreshing={refreshingApproval} stale={promptStale} screenWords={screenWordsToShow(prompt, state.source === "conversation" ? state.turns : [])} typedAnswer={pendingAnswer?.promptId === prompt.id ? pendingAnswer.answer : null} onTypedAnswerDone={() => onPendingAnswerDone?.(paneId, prompt.id)} onPromptChanged={() => setPromptPollKey((key) => key + 1)} initialText={heldCardText?.promptId === prompt.id && heldCardText.session === agentSession ? heldCardText.text : undefined} answerKept={heldCardText?.promptId === prompt.id && heldCardText.session === agentSession ? heldCardText.askedFor : undefined} onTextChange={(text, cardGone) => trackCardText(prompt.id, cardLifetime, text, cardGone)} onAnswered={(toMessageBox) => {
       onPromptAnswered?.(toMessageBox);
       setAnsweredPrompt(prompt.id);
       lastPrompts.delete(paneStorageId(machineId, paneId));
