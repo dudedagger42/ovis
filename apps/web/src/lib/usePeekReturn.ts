@@ -8,6 +8,10 @@ import { returnBlocked, watchReturn, type PeekRequest, type TerminalPeek } from 
 import type { Translate } from "./i18n.ts";
 import type { StillOpen } from "./paneTerminalShared.ts";
 
+/** How long a screen over the row must stay up, with the agent at rest, before the inferred notice shows */
+export const INFERRED_SETTLE_MS = 1200;
+/** A covered row that first shows within this long after a send from this page is that send's own redraw */
+export const INFERRED_AFTER_SEND_MS = 2000;
 const SCREEN_OVER_ROW: ReadonlySet<string> = new Set(["claude", "codex"]);
 
 export interface PeekReturnDeps {
@@ -110,20 +114,57 @@ export function usePeekReturn(deps: PeekReturnDeps) {
   const inferredRef = useRef<StillOpen | null>(null);
   const chatMountedRef = useRef(chatMounted); chatMountedRef.current = chatMounted;
   const agentStatusRef = useRef(agentStatus); agentStatusRef.current = agentStatus;
-  const noteRow = useCallback((state: InputRowState) => {
-    const pane = paneRef.current, current = agentRef.current;
-    if (pane === null || current === null) return;
-    if (state === "ready") { rowSeenRef.current = { pane, agent: current }; screenHeldRef.current = false; inferredRef.current = null; return; }
-    if ((state !== "gone" && state !== "covered") || !SCREEN_OVER_ROW.has(current) || screenHeldRef.current) return;
-    const seen = rowSeenRef.current;
-    if (seen === null || seen.pane !== pane || seen.agent !== current) return;
+  const inferTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inferPendingRef = useRef<{ pane: string; agent: string; since: number } | null>(null);
+  const lastSendRef = useRef(0);
+  const cancelInferred = useCallback(() => {
+    if (inferTimerRef.current !== null) { clearTimeout(inferTimerRef.current); inferTimerRef.current = null; }
+    inferPendingRef.current = null;
+  }, []);
+  const runInferred = useCallback(() => {
+    const wait = inferPendingRef.current;
+    inferTimerRef.current = null; inferPendingRef.current = null;
+    if (wait === null) return;
+    const { pane, agent: current } = wait;
+    if (paneRef.current !== pane || agentRef.current !== current || screenHeldRef.current) return;
+    if (frameGateRef.current.reflowing) return;
     if (!chatMountedRef.current || peekRef.current !== null || stillOpenRef.current !== null || pendingOpenRef.current !== null || undecidedOpenRef.current !== null) return;
     if (isAgentBusy(agentStatusRef.current)) return;
+    const now = inputRowNow();
+    if (now !== "gone" && now !== "covered") return;
     const history = chatHistoryRef.current?.pane === pane ? chatHistoryRef.current.history : undefined;
     const open: StillOpen = { pane, agent: current, command: "", named: false, history };
     inferredRef.current = open;
     setStillOpen(open);
-  }, [setStillOpen]);
+  }, [inputRowNow, setStillOpen]);
+  // Called at the top of every send guard: a screen that came up well before this send is settled now, so
+  // the send is held instead of typed into it. One that appeared right after an earlier send from here is
+  // that send's own redraw, and keeps its timer (no flash on a quick repeat send).
+  const settleInferredNow = useCallback(() => {
+    const wait = inferPendingRef.current;
+    const quickRepeat = wait !== null && wait.since - lastSendRef.current <= INFERRED_AFTER_SEND_MS;
+    lastSendRef.current = Date.now();
+    if (wait === null || quickRepeat) return;
+    if (inferTimerRef.current !== null) clearTimeout(inferTimerRef.current);
+    runInferred();
+  }, [runInferred]);
+  useEffect(() => cancelInferred, [cancelInferred]);
+  const noteRow = useCallback((state: InputRowState) => {
+    const pane = paneRef.current, current = agentRef.current;
+    if (pane === null || current === null) return;
+    if (state === "ready") { rowSeenRef.current = { pane, agent: current }; screenHeldRef.current = false; inferredRef.current = null; cancelInferred(); return; }
+    if ((state !== "gone" && state !== "covered") || !SCREEN_OVER_ROW.has(current) || screenHeldRef.current) return;
+    if (inferTimerRef.current !== null) return;
+    const seen = rowSeenRef.current;
+    if (seen === null || seen.pane !== pane || seen.agent !== current) return;
+    if (!chatMountedRef.current || peekRef.current !== null || stillOpenRef.current !== null || pendingOpenRef.current !== null || undecidedOpenRef.current !== null) return;
+    if (isAgentBusy(agentStatusRef.current)) return;
+    // A send redraws the row for a moment (it reads covered) before herdr reports the agent working: that
+    // is not an open screen. Only a screen still over the row after the settle time, with the agent still
+    // at rest, gets the notice (a pager, /model or a menu stays up; a send's redraw does not).
+    inferPendingRef.current = { pane, agent: current, since: Date.now() };
+    inferTimerRef.current = setTimeout(runInferred, INFERRED_SETTLE_MS);
+  }, [runInferred]);
   const onInputRowFrame = useCallback(() => {
     const pending = pendingOpenRef.current;
     const undecided = undecidedOpenRef.current;
@@ -150,12 +191,15 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     watchFrame(state);
   }, [inputRowNow, watchFrame, setStillOpen, noteRow]);
   const onInputRowFrameRef = useRef(onInputRowFrame); onInputRowFrameRef.current = onInputRowFrame;
-  useLayoutEffect(() => { setStillOpen(null); pendingOpenRef.current = null; undecidedOpenRef.current = null; stillOpenNotedRef.current = false; rowSeenRef.current = null; screenHeldRef.current = false; inferredRef.current = null; }, [paneId, terminalId, setStillOpen]);
+  useLayoutEffect(() => { cancelInferred(); setStillOpen(null); pendingOpenRef.current = null; undecidedOpenRef.current = null; stillOpenNotedRef.current = false; rowSeenRef.current = null; screenHeldRef.current = false; inferredRef.current = null; }, [paneId, terminalId, setStillOpen, cancelInferred]);
   useEffect(() => {
     if (!chatMounted || peekRef.current !== null || frameGateRef.current.reflowing) return;
     const state = inputRowNow();
-    if (state !== null && state !== "unknown") noteRow(state);
-  }, [chatMounted, inputRowNow, noteRow]);
+    if (state === null || state === "unknown") return;
+    noteRow(state);
+    // the chat just came back over a screen: no send is in flight, so there is nothing to settle for
+    if (inferTimerRef.current !== null) { clearTimeout(inferTimerRef.current); runInferred(); }
+  }, [chatMounted, inputRowNow, noteRow, runInferred]);
   useEffect(() => {
     if (stillOpenRef.current !== null && stillOpenRef.current.agent !== agent) setStillOpen(null);
     if (pendingOpenRef.current !== null && pendingOpenRef.current.agent !== agent) pendingOpenRef.current = null;
@@ -164,10 +208,11 @@ export function usePeekReturn(deps: PeekReturnDeps) {
   useEffect(() => {
     if (agentStatus !== "working") return;
     pendingOpenRef.current = null; undecidedOpenRef.current = null;
+    cancelInferred();
     if (inferredRef.current !== null && stillOpenRef.current === inferredRef.current) setStillOpen(null);
     inferredRef.current = null;
     if (stillOpenRef.current === null) screenHeldRef.current = false;
-  }, [agentStatus, setStillOpen]);
+  }, [agentStatus, setStillOpen, cancelInferred]);
   const stillOpenNote = useCallback((open: StillOpen): string => open.named
     ? t("Not sent: {command} is still open in the terminal.", { command: open.command })
     : t("Not sent: a screen is still open in the terminal."), [t]);
@@ -213,5 +258,5 @@ export function usePeekReturn(deps: PeekReturnDeps) {
       stackRef.current?.querySelector<HTMLTextAreaElement>(".composer-text")?.focus({ preventScroll: true });
     }
   }, [peek, chatMounted]); // eslint-disable-line react-hooks/exhaustive-deps -- read at the end only
-  return { autoPeek, stillOpen, stillOpenRef, setStillOpen, pendingOpenRef, undecidedOpenRef, chatHistoryRef, stillOpenNotedRef, onInputRowFrameRef, stillOpenNote, showStillOpen };
+  return { settleInferredNow, autoPeek, stillOpen, stillOpenRef, setStillOpen, pendingOpenRef, undecidedOpenRef, chatHistoryRef, stillOpenNotedRef, onInputRowFrameRef, stillOpenNote, showStillOpen };
 }

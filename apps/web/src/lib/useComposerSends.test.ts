@@ -39,7 +39,7 @@ function sends(pane: string, answer: SubmitResult, shown: string[], extra: Parti
       agent: "claude", claudeTarget: claudeTarget ?? null, paneId: pane, paneRef: { current: pane }, machineId: "local", queueOwner: paneStorageId("local", pane),
       socketRef: { current: { connected: true } as HerdrSocket }, sessionRef: { current: null }, pendingScopeRef: { current: "scope" },
       heldRef: { current: false }, secretRef: { current: null }, observeRef: { current: false }, draftHeldForRef: { current: null },
-      stillOpenRef: { current: null }, stillOpenNotedRef: { current: false }, chatNavigation: { current: 0 }, setChatLocalSend: () => {},
+      stillOpenRef: { current: null }, stillOpenNotedRef: { current: false }, settleInferredNow: () => {}, chatNavigation: { current: 0 }, setChatLocalSend: () => {},
       ended: false, heldByOpenQueue: false, answering: null, answerPending: false, pendingAnswer: null, settings: { autoSendQueued: false },
       noteSent: (_pane, text) => { shown.push(text); },
       submitComposerMessage: () => Promise.resolve(answer),

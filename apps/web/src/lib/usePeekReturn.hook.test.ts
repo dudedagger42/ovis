@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { openPage, type Page } from "./page.fixture.ts";
 import type { FrameGate, InputRowState } from "./inputRow.ts";
 import type { Translate } from "./i18n.ts";
-import { usePeekReturn, type PeekReturnDeps } from "./usePeekReturn.ts";
+import { INFERRED_SETTLE_MS, usePeekReturn, type PeekReturnDeps } from "./usePeekReturn.ts";
 
 type Hook = ReturnType<typeof usePeekReturn>;
 type Props = { agent: string; agentStatus: string; chatMounted: boolean };
@@ -34,6 +34,10 @@ async function mount(initial: Props, page: Page) {
     open: () => live().stillOpenRef.current,
     frame: (state: InputRowState) => { row = state; return act(async () => { live().onInputRowFrameRef.current(); }); },
     set: (next: Partial<Props>) => { props = { ...props, ...next }; return page.render(createElement(Probe)); },
+    settle: () => act(async () => { await new Promise((done) => setTimeout(done, INFERRED_SETTLE_MS + 60)); }),
+    wait: (ms: number) => act(async () => { await new Promise((done) => setTimeout(done, ms)); }),
+    send: () => act(async () => { live().settleInferredNow(); }),
+    switchPane: () => { refs.paneRef.current = "p2"; },
     dismiss: () => act(async () => { live().setStillOpen(null); }),
     raise: (named: { command: string }) => act(async () => { live().setStillOpen({ pane: "p1", agent: props.agent, command: named.command, named: true, history: undefined }); }),
   };
@@ -49,6 +53,7 @@ describe("a screen opened over the agent's row outside a peek", () => {
     await pane.frame("ready");
     expect(pane.open()).toBeNull();
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).toEqual({ pane: "p1", agent: "claude", command: "", named: false, history: undefined });
     await pane.frame("ready");
     expect(pane.open()).toBeNull();
@@ -58,6 +63,7 @@ describe("a screen opened over the agent's row outside a peek", () => {
     const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
     await pane.frame("ready");
     await pane.frame("covered");
+    await pane.settle();
     expect(pane.open()?.named).toBe(false);
   });
 
@@ -65,16 +71,19 @@ describe("a screen opened over the agent's row outside a peek", () => {
     const pane = await at({ agent: "pi", agentStatus: "idle", chatMounted: true });
     await pane.frame("ready");
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).toBeNull();
   });
 
   it("needs the row read before on this pane, and the agent at rest", async () => {
     const fresh = await at({ agent: "claude", agentStatus: "done", chatMounted: true });
     await fresh.frame("gone");
+    await fresh.settle();
     expect(fresh.open()).toBeNull();
     const blocked = await at({ agent: "claude", agentStatus: "blocked", chatMounted: true });
     await blocked.frame("ready");
     await blocked.frame("gone");
+    await blocked.settle();
     expect(blocked.open()).toBeNull();
   });
 
@@ -82,12 +91,15 @@ describe("a screen opened over the agent's row outside a peek", () => {
     const pane = await at({ agent: "claude", agentStatus: "done", chatMounted: true });
     await pane.frame("ready");
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).not.toBeNull();
     await pane.dismiss();
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).toBeNull();
     await pane.frame("ready");
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).not.toBeNull();
   });
 
@@ -95,11 +107,14 @@ describe("a screen opened over the agent's row outside a peek", () => {
     const pane = await at({ agent: "claude", agentStatus: "done", chatMounted: true });
     await pane.frame("ready");
     await pane.frame("gone");
+    await pane.settle();
     await pane.dismiss();
     await pane.set({ chatMounted: false });
     await pane.frame("ready");
     await pane.frame("gone");
+    await pane.settle();
     await pane.set({ chatMounted: true });
+    await pane.settle();
     expect(pane.open()?.named).toBe(false);
   });
 
@@ -108,9 +123,11 @@ describe("a screen opened over the agent's row outside a peek", () => {
     await pane.frame("ready");
     await pane.raise({ command: "/config" });
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()?.command).toBe("/config");
     await pane.dismiss();
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).toBeNull();
   });
 
@@ -118,6 +135,7 @@ describe("a screen opened over the agent's row outside a peek", () => {
     const pane = await at({ agent: "claude", agentStatus: "done", chatMounted: true });
     await pane.frame("ready");
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).not.toBeNull();
     await pane.set({ agentStatus: "working" });
     expect(pane.open()).toBeNull();
@@ -132,6 +150,7 @@ describe("a screen opened over the agent's row outside a peek", () => {
     await pane.set({ agentStatus: "done" });
     await pane.dismiss();
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).toBeNull();
   });
 
@@ -139,8 +158,72 @@ describe("a screen opened over the agent's row outside a peek", () => {
     const pane = await at({ agent: "claude", agentStatus: "done", chatMounted: false });
     await pane.frame("ready");
     await pane.frame("gone");
+    await pane.settle();
     expect(pane.open()).toBeNull();
     await pane.set({ chatMounted: true });
+    await pane.settle();
     expect(pane.open()?.named).toBe(false);
+  });
+
+  it("shows nothing for the covered row a send's redraw leaves before the agent reports working (no flash on a normal send)", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.frame("covered");
+    expect(pane.open()).toBeNull();
+    await pane.wait(INFERRED_SETTLE_MS / 2);
+    expect(pane.open()).toBeNull();
+    await pane.frame("ready");
+    await pane.settle();
+    expect(pane.open()).toBeNull();
+  });
+
+  it("shows nothing when the agent starts working inside the settle time", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.frame("covered");
+    await pane.set({ agentStatus: "working" });
+    await pane.settle();
+    expect(pane.open()).toBeNull();
+  });
+
+  it("still shows the notice once a real screen stays over the row past the settle time", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.frame("covered");
+    expect(pane.open()).toBeNull();
+    await pane.settle();
+    expect(pane.open()?.named).toBe(false);
+  });
+
+  it("holds a send made inside the settle window when the screen came up before it", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.frame("covered");
+    expect(pane.open()).toBeNull();
+    await pane.send();
+    expect(pane.open()?.named).toBe(false);
+  });
+
+  it("lets a quick second send through with no notice: the covered row right after a send is its redraw", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.send();
+    await pane.frame("covered");
+    await pane.send();
+    expect(pane.open()).toBeNull();
+    await pane.frame("ready");
+    await pane.settle();
+    expect(pane.open()).toBeNull();
+  });
+
+  it("raises nothing when the pane changes inside the window", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.frame("covered");
+    pane.switchPane();
+    await pane.settle();
+    expect(pane.open()).toBeNull();
+    await pane.send();
+    expect(pane.open()).toBeNull();
   });
 });

@@ -56,6 +56,7 @@ export interface ComposerSendsDeps {
   socketRef: MutableRefObject<HerdrSocket | null>;
   stillOpenNote: (open: { pane: string; agent: string; command: string; named: boolean; history: string | undefined }) => string;
   stillOpenNotedRef: MutableRefObject<boolean>;
+  settleInferredNow: () => void;
   stillOpenRef: MutableRefObject<{ pane: string; agent: string; command: string; named: boolean; history: string | undefined } | null>;
   submitComposerMessage: (text: string, delivery: SubmitDelivery, clearDraft?: string, sendAnyway?: boolean, pendingId?: string, resendGeneration?: number, agentOnly?: boolean, holdOnly?: boolean, commandKey?: string, selection?: SubmitSelection, withheld?: "send" | "take_back") => Promise<SubmitResult> | null;
   submitRetention: PaneSubmitRetention | null;
@@ -63,7 +64,7 @@ export interface ComposerSendsDeps {
 }
 
 export function useComposerSends(deps: ComposerSendsDeps) {
-  const { agent, agentStatus, codexTarget = null, answerPanePrompt, answering, answerPending, chatNavigation, draftHeldForRef, dropSecondEscape, ended, heldByOpenQueue, heldRef, inputAtRest, observeRef, paneId, paneRef, pendingAnswer, pendingScopeRef, queueOwner, queueStore, machineId, secretRef, sessionRef, setChatLocalSend, setPendingAnswer, setPromptRefresh, settings, noteSent, socketRef, stillOpenNote, stillOpenNotedRef, stillOpenRef, submitComposerMessage, submitRetention, t } = deps;
+  const { agent, agentStatus, codexTarget = null, answerPanePrompt, answering, answerPending, chatNavigation, draftHeldForRef, dropSecondEscape, ended, heldByOpenQueue, heldRef, inputAtRest, observeRef, paneId, paneRef, pendingAnswer, pendingScopeRef, queueOwner, queueStore, machineId, secretRef, sessionRef, setChatLocalSend, setPendingAnswer, setPromptRefresh, settings, noteSent, socketRef, settleInferredNow, stillOpenNote, stillOpenNotedRef, stillOpenRef, submitComposerMessage, submitRetention, t } = deps;
 
   const claudeTarget = agent === "claude" ? deps.claudeTarget ?? null : null;
   const { onAnswerMayRemain } = deps;
@@ -154,6 +155,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       // A screen a peek left open in the terminal would take the message: Send says so and keeps it,
       // and the note's Send anyway sends it once (the recognizer may be wrong), as a plain send: it
       // answers this guard, never a box the server showed
+      settleInferredNow();
       const notedStillOpen = stillOpenNotedRef.current;
       stillOpenNotedRef.current = false;
       const open = stillOpenRef.current;
@@ -260,6 +262,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         pendingMessages.fail(owner, id, { code: "held_input", message: "send or discard the held input first" }, false);
         return;
       }
+      settleInferredNow();
       const open = stillOpenRef.current;
       if (action === "steer" && open !== null && open.pane === pane) {
         pendingMessages.fail(owner, id, { code: "still_open", message: stillOpenNote(open) }, false);
