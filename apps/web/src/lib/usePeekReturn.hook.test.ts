@@ -38,6 +38,8 @@ async function mount(initial: Props, page: Page) {
     wait: (ms: number) => act(async () => { await new Promise((done) => setTimeout(done, ms)); }),
     send: () => act(async () => { live().settleInferredNow(); }),
     switchPane: () => { refs.paneRef.current = "p2"; },
+    reads: (state: InputRowState) => { row = state; },
+    reflow: (reflowing: boolean) => { (refs.frameGateRef.current as { reflowing: boolean }).reflowing = reflowing; },
     dismiss: () => act(async () => { live().setStillOpen(null); }),
     raise: (named: { command: string }) => act(async () => { live().setStillOpen({ pane: "p1", agent: props.agent, command: named.command, named: true, history: undefined }); }),
   };
@@ -202,6 +204,54 @@ describe("a screen opened over the agent's row outside a peek", () => {
     expect(pane.open()).toBeNull();
     await pane.send();
     expect(pane.open()?.named).toBe(false);
+  });
+
+  it("keeps a screen that opened just before a resize, and shows it once the frame settles", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.frame("covered");
+    pane.reflow(true);
+    await pane.settle();
+    expect(pane.open()).toBeNull();
+    // no further frame: the timer itself asks again
+    pane.reflow(false);
+    await pane.settle();
+    expect(pane.open()?.named).toBe(false);
+  });
+
+  it("asks again when the row cannot be read as the timer fires", async () => {
+    const pane = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await pane.frame("ready");
+    await pane.frame("covered");
+    await pane.frame("unknown");
+    await pane.settle();
+    expect(pane.open()).toBeNull();
+    // readable again with no further frame
+    pane.reads("covered");
+    await pane.settle();
+    expect(pane.open()?.named).toBe(false);
+  });
+
+  it("holds a send while the frame reflows or the row cannot be read, but not a quick repeat", async () => {
+    const resized = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await resized.frame("ready");
+    await resized.frame("covered");
+    resized.reflow(true);
+    await resized.send();
+    expect(resized.open()?.named).toBe(false);
+    const unread = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await unread.frame("ready");
+    await unread.frame("covered");
+    await unread.frame("unknown");
+    await unread.send();
+    expect(unread.open()?.named).toBe(false);
+    const repeat = await at({ agent: "codex", agentStatus: "idle", chatMounted: true });
+    await repeat.frame("ready");
+    await repeat.send();
+    await repeat.frame("covered");
+    repeat.reflow(true);
+    await repeat.send();
+    expect(repeat.open()).toBeNull();
   });
 
   it("lets a quick second send through with no notice: the covered row right after a send is its redraw", async () => {

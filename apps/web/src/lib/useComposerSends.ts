@@ -262,7 +262,8 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         pendingMessages.fail(owner, id, { code: "held_input", message: "send or discard the held input first" }, false);
         return;
       }
-      settleInferredNow();
+      // only Send now types anything: editing or discarding a waiting message settles nothing
+      if (action === "steer") settleInferredNow();
       const open = stillOpenRef.current;
       if (action === "steer" && open !== null && open.pane === pane) {
         pendingMessages.fail(owner, id, { code: "still_open", message: stillOpenNote(open) }, false);

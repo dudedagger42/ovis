@@ -121,17 +121,23 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     if (inferTimerRef.current !== null) { clearTimeout(inferTimerRef.current); inferTimerRef.current = null; }
     inferPendingRef.current = null;
   }, []);
-  const runInferred = useCallback(() => {
+  const runInferred = useCallback((sending = false) => {
     const wait = inferPendingRef.current;
     inferTimerRef.current = null; inferPendingRef.current = null;
     if (wait === null) return;
     const { pane, agent: current } = wait;
     if (paneRef.current !== pane || agentRef.current !== current || screenHeldRef.current) return;
-    if (frameGateRef.current.reflowing) return;
     if (!chatMountedRef.current || peekRef.current !== null || stillOpenRef.current !== null || pendingOpenRef.current !== null || undecidedOpenRef.current !== null) return;
     if (isAgentBusy(agentStatusRef.current)) return;
-    const now = inputRowNow();
-    if (now !== "gone" && now !== "covered") return;
+    // a frame reflowing for a new size, or one the row cannot be read off, says nothing about the screen: the
+    // timer asks again, and a send takes the screen as still open rather than typing into it
+    const now = frameGateRef.current.reflowing ? "unknown" : inputRowNow();
+    if (now === "unknown" && !sending) {
+      inferPendingRef.current = wait;
+      inferTimerRef.current = setTimeout(() => runInferred(), INFERRED_SETTLE_MS);
+      return;
+    }
+    if (now !== "gone" && now !== "covered" && now !== "unknown") return;
     const history = chatHistoryRef.current?.pane === pane ? chatHistoryRef.current.history : undefined;
     const open: StillOpen = { pane, agent: current, command: "", named: false, history };
     inferredRef.current = open;
@@ -146,7 +152,7 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     lastSendRef.current = Date.now();
     if (wait === null || quickRepeat) return;
     if (inferTimerRef.current !== null) clearTimeout(inferTimerRef.current);
-    runInferred();
+    runInferred(true);
   }, [runInferred]);
   useEffect(() => cancelInferred, [cancelInferred]);
   const noteRow = useCallback((state: InputRowState) => {
@@ -163,7 +169,7 @@ export function usePeekReturn(deps: PeekReturnDeps) {
     // is not an open screen. Only a screen still over the row after the settle time, with the agent still
     // at rest, gets the notice (a pager, /model or a menu stays up; a send's redraw does not).
     inferPendingRef.current = { pane, agent: current, since: Date.now() };
-    inferTimerRef.current = setTimeout(runInferred, INFERRED_SETTLE_MS);
+    inferTimerRef.current = setTimeout(() => runInferred(), INFERRED_SETTLE_MS);
   }, [runInferred]);
   const onInputRowFrame = useCallback(() => {
     const pending = pendingOpenRef.current;
