@@ -186,15 +186,28 @@ export function stampedBaseline(after: WaitingBaseline | null, sendingAt: string
   return { keys: after.keys, latest: null, takenAt: after.takenAt, pcFloor: stamped };
 }
 
-export function rememberWaitingSend(key: string, text: string, at = Date.now(), after: WaitingBaseline | null = null, timing?: WaitingSend["timing"]): void {
+/** Returns the send's id (for restampWaitingSend and dismissWaitingSend), or null for a message that does not become a turn. */
+export function rememberWaitingSend(key: string, text: string, at = Date.now(), after: WaitingBaseline | null = null, timing?: WaitingSend["timing"]): number | null {
   restore();
   const typed = composerMessage(text);
-  if (typed.trim() === "" || !becomesTurn(typed)) return;
+  if (typed.trim() === "" || !becomesTurn(typed)) return null;
   const pane = waiting.get(key) ?? { sends: empty, claimed: new Set<string>() };
   const id = ++nextId;
   pane.sends = [...pane.sends, { id, pane: key, text: typed, at, after, timing, seen: new Set(shown.get(key)?.keys ?? []) }];
   waiting.set(key, pane);
   announce();
+  return id;
+}
+
+/**
+ * A send shown before the PC answered (the chat's bubble is optimistic) takes the PC's own stamp when it answers: the
+ * baseline its turn is matched against. A send the transcript already settled is gone, and stays so.
+ */
+export function restampWaitingSend(key: string, id: number, after: WaitingBaseline | null): void {
+  const pane = waiting.get(key);
+  const send = pane?.sends.find((item) => item.id === id);
+  if (!pane || !send || after === send.after) return;
+  pane.sends = pane.sends.map((item) => item === send ? { ...send, after } : item);
 }
 
 export const WAITING_STUCK_MS = 10 * 60_000;

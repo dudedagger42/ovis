@@ -7,7 +7,7 @@ import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import { pendingMessages, UNCONFIRMED_SEND } from "./pendingMessages.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
-import { rememberWaitingSend, stampedBaseline, waitingBaseline, waitingKey } from "./sentWaiting.ts";
+import { dismissWaitingSend, rememberWaitingSend, restampWaitingSend, stampedBaseline, waitingBaseline, waitingKey } from "./sentWaiting.ts";
 import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
 import type { AgentStatus, InteractivePrompt, PromptAnswer } from "../../../../packages/protocol/protocol.ts";
 import type { HerdrSocket, SubmitDelivery, SubmitResult, SubmitSelection } from "./ws.ts";
@@ -200,31 +200,45 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       }
       const selection = selected ? { expectedTarget, current, openCode: agent === "opencode" } : undefined;
       const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection);
+      // The bubble shows as sent the moment the frame leaves, before the PC's receipt (about a second on Windows, with its
+      // checks of the agent's box): the receipt settles it, and a refusal, a queued or an unconfirmed message takes it back.
+      // The composer's own text is untouched until then, so a refusal still returns the draft.
+      const asked = result !== null && delivery === "immediate" && pane !== null && !hold && clearDraft === undefined && !sendAnyway
+        && (!selected || current());
+      const askedKey = asked ? waitingKey(machineId, pane) : null;
+      const askedId = askedKey === null ? null : rememberWaitingSend(askedKey, text, sentAt, sentAfter, timingPaint("send", started));
+      if (askedId !== null) setChatLocalSend((current) => ({ key: current.key + 1, navigationGeneration: navigation }));
+      const takeBack = (): void => { if (askedKey !== null && askedId !== null) dismissWaitingSend(askedKey, askedId); };
       return result === null ? false : result.then((answer) => {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
         if (!answer.ok) {
+          takeBack();
           if (draftKey !== null && command !== undefined && answer.code === "submit_partial" && answer.message === FALLBACK_ENTER_WITHHELD_MESSAGE) {
             composerDrafts.forgetCommand(draftKey, command);
           }
           if (agent === "claude" && answer.code === "submit_partial" && answer.message === FALLBACK_ENTER_WITHHELD_MESSAGE && socket?.withheldEnter()) return withheldRefusal(text);
           return submitRefusal(answer.code, answer.message, answer.draft, answer.box, agent);
         }
-        if (selection && !selection.current()) return true;
+        if (selection && !selection.current()) { takeBack(); return true; }
         if (answer.unconfirmed && pane !== null) pendingMessages.keepUnconfirmed(paneStorageId(machineId, pane), text);
         // A queued follow-up was typed now only when its receipt says so: an ok with no `pending` also
         // answers a replayed id, or a row sent or discarded since
         const typedNow = answer.pending === undefined && !answer.unconfirmed && !answer.replayed && (delivery === "immediate" || answer.typedNow === true);
+        if (!typedNow) takeBack();
         if (typedNow) {
-          if (paneRef.current === pane && socketRef.current === socket && sessionRef.current === session) {
-            setChatLocalSend((current) => ({ key: current.key + 1, navigationGeneration: navigation }));
+          if (askedKey !== null && askedId !== null) restampWaitingSend(askedKey, askedId, stampedBaseline(sentAfter, answer.sendingAt, sentAt));
+          else {
+            if (paneRef.current === pane && socketRef.current === socket && sessionRef.current === session) {
+              setChatLocalSend((current) => ({ key: current.key + 1, navigationGeneration: navigation }));
+            }
+            if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
           }
-          if (pane !== null) rememberWaitingSend(waitingKey(machineId, pane), text, sentAt, stampedBaseline(sentAfter, answer.sendingAt, sentAt), timingPaint("send", started));
         }
         if (pane !== null && typedNow) noteSent(pane, text);
         if (now && !answer.replayed && answer.pending !== undefined) void sendNowRef.current(answer.pending.id);
         return true;
-      });
+      }, (error: unknown) => { takeBack(); throw error; });
     },
     [agent, agentStatus, codexTarget, claudeTarget, openCodeTarget, answering, answerPending, heldByOpenQueue, sendAnswer, submitComposerMessage, queueStore, machineId, settings.autoSendQueued, noteSent, inputAtRest, stillOpenNote],
   );

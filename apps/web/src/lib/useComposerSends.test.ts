@@ -372,7 +372,40 @@ it("records a confirmed send for its original pane after navigation without foll
   try {
     expect(await result).toBe(true);
     expect(currentWaitingSends(key)).toMatchObject([{ text: "from original pane" }]);
-    expect(follow).toBe(0);
+    // followed once, as it was sent from the original pane: the receipt, after the navigation, does not follow again
+    expect(follow).toBe(1);
+  } finally { forgetWaitingSends(key); }
+});
+
+it("shows the message as sent before the PC's receipt, restamps it on the receipt and takes it back on a refusal", async () => {
+  const pane = "optimistic", key = waitingKey("local", pane);
+  const first = Promise.withResolvers<SubmitResult>(), second = Promise.withResolvers<SubmitResult>(), third = Promise.withResolvers<SubmitResult>();
+  const receipts = [first, second, third];
+  let follows = 0;
+  const actions = sends(pane, { ok: true }, [], { setChatLocalSend: () => { follows++; }, submitComposerMessage: () => receipts.shift()!.promise });
+  try {
+    const a = actions.composerSend("shown at once");
+    // no receipt yet: the chat already has the bubble, and has followed it down
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "shown at once" }]);
+    expect(follows).toBe(1);
+    first.resolve({ ok: true, sendingAt: new Date(5000).toISOString() });
+    expect(await a).toBe(true);
+    expect(currentWaitingSends(key)).toHaveLength(1);
+    expect(currentWaitingSends(key)[0]?.after?.pcFloor).toBe(5000);
+    expect(follows).toBe(1);
+    forgetWaitingSends(key);
+
+    const b = actions.composerSend("refused");
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "refused" }]);
+    second.resolve({ ok: false, code: "agent_blocked", message: "waiting" });
+    expect(await b).not.toBe(true);
+    expect(currentWaitingSends(key)).toEqual([]);
+
+    const c = actions.composerSend("lost connection");
+    expect(currentWaitingSends(key)).toMatchObject([{ text: "lost connection" }]);
+    third.reject(new Error("closed"));
+    await expect(c).rejects.toThrow("closed");
+    expect(currentWaitingSends(key)).toEqual([]);
   } finally { forgetWaitingSends(key); }
 });
 
