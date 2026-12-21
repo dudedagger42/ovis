@@ -1,9 +1,14 @@
-import { afterEach, beforeEach, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
 import { act } from "react";
 import type { Page } from "../lib/page.fixture.ts";
 import { openComposerPage } from "./Composer.fixture.ts";
 import { Composer, type ComposerProps } from "./Composer.tsx";
 import { composerDrafts } from "../lib/composerDraft.ts";
+import * as usageModule from "../lib/usage.ts";
+import { paneLifetimes } from "../lib/paneLifetime.ts";
+import { MachineContext } from "../lib/machineContext.tsx";
+import { chatAgentOnly, shellSendsAllowed } from "../lib/shellSends.ts";
+import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 
 const pane = "card-note-pane", draftKey = `ovis:composer-draft:${pane}`;
 const CARD = "Type 1–2 to choose…";
@@ -109,4 +114,50 @@ it("keeps a note that was there before the card opened when the card goes", asyn
   await page.render(<Composer {...props("card-1", "The agent is busy.")} />);
   await page.render(<Composer {...props(null, "The agent is busy.")} />);
   expect(shownNote()).toBe("The agent is busy.");
+});
+
+/** a composer on a pane of its own PC, whose snapshot reads `agent` there; its first send is refused for want of one */
+async function refusedComposer(pc: string, agent: string | null) {
+  // the pane is on another PC than this one, whose usage source the plan meter reads
+  spyOn(usageModule, "useUsage").mockReturnValue({ report: null, sourceStatus: { kind: "local" } } as unknown as ReturnType<typeof usageModule.useUsage>);
+  const sent: string[] = [];
+  const refused = { note: "Not sent: no agent is running in this pane. Your message stayed here.", shell: "ls", unchecked: true };
+  const draw = (running: string | null) => paneLifetimes.observe([{ id: pc, snapshot: { herdr_lifetime: pc, panes: [{ pane_id: pane, terminal_id: "t1", ...(running ? { agent: running } : {}) }] } }] as unknown as Parameters<typeof paneLifetimes.observe>[0]);
+  const render = (running: string | null) => page.render(<MachineContext.Provider value={pc}>
+    <Composer {...props(null, true)} agent={running} agentStatus="idle" onSend={(text) => { sent.push(text); return sent.length === 1 ? refused : true; }} />
+  </MachineContext.Provider>);
+  composerDrafts.set(`ovis:composer-draft:${paneStorageId(pc, pane)}`, "", "replace");
+  draw(agent);
+  await render(agent);
+  await send("ls");
+  return { sent, refused, draw, render };
+}
+const click = async (): Promise<void> => { await act(async () => { page.one<HTMLButtonElement>(".composer-note-actions > .composer-note-action").click(); }); };
+const boxValue = () => page.one<HTMLTextAreaElement>("textarea.composer-text").value;
+
+it("keeps a message refused by a pane with no agent, and sends it to the shell once from its button", async () => {
+  const { sent, refused } = await refusedComposer("note-shell-pc", null);
+  expect(shownNote()).toBe(refused.note);
+  expect(boxValue()).toBe("ls");
+  expect(page.one(".composer-note-action").textContent).toBe("Send to the shell");
+  expect(shellSendsAllowed("note-shell-pc", pane)).toBe(false);
+  await click();
+  expect(shellSendsAllowed("note-shell-pc", pane)).toBe(true);
+  expect(sent).toEqual(["ls", "ls"]);
+  expect(boxValue()).toBe("");
+});
+
+it("offers Send anyway over an agent the PC could not confirm, and Send to the shell once the page sees it gone", async () => {
+  const { sent, draw, render } = await refusedComposer("note-anyway-pc", "kiro");
+  expect(shownNote()).toContain("could not confirm an agent");
+  expect(page.one(".composer-note-action").textContent).toBe("Send anyway");
+  draw(null);
+  await render(null);
+  expect(shownNote()).toStartWith("Not sent: no agent is running");
+  expect(page.one(".composer-note-action").textContent).toBe("Send to the shell");
+  draw("kiro");
+  await render("kiro");
+  await click();
+  expect(chatAgentOnly("note-anyway-pc", pane, "ls")).toBe(false);
+  expect(sent).toEqual(["ls", "ls"]);
 });

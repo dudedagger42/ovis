@@ -60,7 +60,9 @@ export function pendingActionUncertain(code: string, state: string): boolean {
 }
 
 /** `withheld`: the message Claude Code's box holds with its Enter withheld, which Send it and Take it back act on */
-export type DraftRefusal = { note: string; draft: string } | { note: string; anyway: true; plain?: boolean } | { note: string; withheld: string };
+/** `shell`: a message kept back for want of an agent, this one or what the message box holds (null). It offers Send to the
+ * shell once the page reads no agent; `unchecked`, Send anyway while it still reads one */
+export type DraftRefusal = { note: string; draft: string } | { note: string; anyway: true; plain?: boolean } | { note: string; withheld: string } | { note: string; shell: string | null; unchecked: boolean };
 
 /**
  * A Claude send pasted with its Enter withheld (FALLBACK_ENTER_WITHHELD_MESSAGE), or Send it or Take it back refused:
@@ -82,7 +84,7 @@ export function submitRefusal(code: string, message: string, draft?: string, box
 }
 
 export function draftSendNote(result: string | DraftRefusal, draft: string): string | DraftRefusal {
-  if (typeof result !== "string" && ("draft" in result || "withheld" in result)) return result;
+  if (typeof result !== "string" && ("draft" in result || "withheld" in result || "shell" in result)) return result;
   const note = typeof result === "string" ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note);
   return `${note}\n${t("Draft: “{draft}”", { draft })}`;
 }
@@ -160,8 +162,10 @@ export function submitNote(code: string, message: string, agent?: string | null)
   if (code === "rewind_dialog_open") return t("Not sent: Claude Code's rewind dialog is open in the terminal. Finish or close it there (Esc), then send this message.");
   if (code === "pending_input_unsupported") return t("Update this PC to send messages in the next turn. Your draft stayed here.");
   if (code === "pending_hold_unsupported") return t("Update this PC to hold messages. Your draft stayed here.");
-  // #511: a message for an agent alone (comments on a reply, or a send from a chat kept up over no agent)
+  // #511: a message for an agent alone (comments on a reply, or a chat send to a pane that runs none, shellSends.ts)
   if (code === "agent_only_unsupported") return t("Update this PC to send this message. It stayed here.");
+  // over an agent the page reads, the PC may only not recognise it: the message box then offers to send all the same
+  if (code === "agent_not_ready" && message === NO_AGENT_MESSAGE && agent != null) return t("Not sent: this PC could not confirm an agent in this pane. Send it from the message box.");
   if (code === "agent_not_ready" && message === NO_AGENT_MESSAGE) return t("Not sent: no agent is running in this pane. Your message stayed here.");
   if (code === "submit_timeout") return t("Not sent: it waited too long behind an earlier message, and nothing was typed. Send it again.");
   if (code === "not_transmitted") return t("Not sent: the connection dropped before this message left. Send it again.");

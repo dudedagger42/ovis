@@ -18,6 +18,7 @@ import { dispatchFrame, type Link, type TerminalFrame } from "./wsDispatch.ts";
 import * as wsInput from "./wsInput.ts";
 import { IDLE_CHECK_MS, IDLE_PROBE_MS, PROBE_OVERDUE_MS, PROBE_TIMEOUT_MAX_MS, PROBE_TIMEOUT_MS, SocketState, type AttachState, type Handler, type SocketPorts } from "./wsState.ts";
 import * as wsSubmit from "./wsSubmit.ts";
+import type { AgentOnly } from "./wsSubmit.ts";
 
 export { backoffDelay, type CarrierNotice, type ConnectionState } from "./connectionState.ts";
 
@@ -1144,7 +1145,7 @@ export class HerdrSocket {
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold
    * `withheld`: Send it or Take it back on this same message, whose Enter into Claude Code was withheld (ClientMessage `withheld`) */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly: AgentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
     // where the PC keeps receipts, a chat send with no draft key of its own gets one, so it can be asked about too
     const receipts = this.answersLookups();
     const key = commandKey ?? (receipts && !typed && resendId === undefined ? newReceiptId() : undefined);

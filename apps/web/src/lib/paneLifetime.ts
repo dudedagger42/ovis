@@ -156,6 +156,7 @@ export class PaneLifetimes {
   private readonly discarded = new Map<string, { record: UnsentText; timer: unknown }>();
   private undoableList: readonly UnsentText[] = [];
   private readonly retired = new Set<(machineId: string) => void>();
+  private readonly readers = new Set<(machines: readonly Pick<Machine, "id" | "snapshot">[]) => void>();
   private readonly listeners = new Set<() => void>();
   private unsentCache: { raw: string; list: readonly UnsentText[] } | null = null;
 
@@ -213,6 +214,8 @@ export class PaneLifetimes {
   runtimeChanged(machineId: string): void { this.runtimeSwitched(machineId); }
 
   onRetire(forget: (machineId: string) => void): () => void { this.retired.add(forget); return () => { this.retired.delete(forget); }; }
+  /** every snapshot this page draws, once the pane state is kept under its herdr */
+  onSnapshots(read: (machines: readonly Pick<Machine, "id" | "snapshot">[]) => void): () => void { this.readers.add(read); return () => { this.readers.delete(read); }; }
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private notify(): void { this.unsentCache = null; for (const listener of this.listeners) listener(); }
   storageChanged(key: string | null): void {
@@ -236,6 +239,7 @@ export class PaneLifetimes {
    */
   observe(machines: readonly Pick<Machine, "id" | "snapshot">[], title?: (pane: HerdrPane) => string): void {
     const changed: string[] = [];
+    const drawn: Pick<Machine, "id" | "snapshot">[] = [];
     for (const machine of machines) {
       if (!machine.snapshot) continue;
       const titles = this.titles.get(machine.id) ?? new Map<string, string>();
@@ -245,6 +249,7 @@ export class PaneLifetimes {
         continue;
       }
       this.skipped.delete(machine.id);
+      drawn.push(machine);
       const next = named ?? null;
       const proven = this.proven.get(machine.id);
       const first = !this.generations.has(machine.id);
@@ -280,6 +285,7 @@ export class PaneLifetimes {
       if (title) this.titles.set(machine.id, new Map(machine.snapshot.panes.map((pane) => [pane.pane_id, title(pane)])));
     }
     for (const machineId of changed) for (const forget of this.retired) forget(machineId);
+    for (const read of this.readers) read(drawn);
     if (changed.length > 0 || this.notifyLater) { this.notifyLater = false; this.notify(); }
   }
 

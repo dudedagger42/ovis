@@ -3,19 +3,19 @@ import { act, createElement } from "react";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { GROK_QUEUED_MESSAGE, grokQueuedBehindMessage } from "../../../../packages/protocol/submit-outcome.ts";
+import { GROK_QUEUED_MESSAGE, grokQueuedBehindMessage, NO_AGENT_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
 import { translate } from "../lib/i18n.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import * as settingsModule from "../lib/settings.ts";
 import { PendingMessages } from "./PendingMessages.tsx";
 
-const render = (code: string, message: string, languages: string[], serverOwned = true, state: "held" | "uncertain" = "held"): string => {
+const render = (code: string, message: string, languages: string[], serverOwned = true, state: "held" | "uncertain" = "held", agent?: string): string => {
   const saved = Object.getOwnPropertyDescriptor(navigator, "languages");
   Object.defineProperty(navigator, "languages", { configurable: true, value: languages });
   try {
     return renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(PendingMessages, {
       messages: [{ id: "p1", request_id: 1, text: "ls", state, created_at: "2026-10-14T00:00:00.000Z", serverOwned, error: { code, message } }],
-      connected: true, blocked: false, unsaved: false, isBusy: () => false,
+      ...(agent === undefined ? {} : { agent }), connected: true, blocked: false, unsaved: false, isBusy: () => false,
       onSendNow: async () => {}, onEdit: async () => {}, onDiscard: async () => {},
     }) }));
   } finally {
@@ -47,6 +47,12 @@ describe("a pending row's refusal note", () => {
     } finally {
       settings.mockRestore();
     }
+  });
+  it.each(["en", "ko", "ja", "zh"] as const)("says a PC that found no agent could not confirm the one the page reads, in %s", (language) => {
+    const escaped = (text: string): string => renderToStaticMarkup(createElement("span", null, text)).slice("<span>".length, -"</span>".length);
+    const note = "Not sent: this PC could not confirm an agent in this pane. Send it from the message box.";
+    if (language !== "en") expect(translate(language, note)).not.toBe(note);
+    expect(render("agent_not_ready", NO_AGENT_MESSAGE, [language], true, "held", "kiro")).toContain(escaped(translate(language, note)));
   });
   it("offers Edit and Discard without Send now for an unverified first message (#6566)", () => {
     const html = render("first_message_unverified", "Check Codex before sending.", ["en"]);

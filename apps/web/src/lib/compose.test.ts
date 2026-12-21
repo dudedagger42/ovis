@@ -166,6 +166,8 @@ describe("composerMessage and submitNote", () => {
     expect(submitNote("pane_not_found", "pane w1:p9 not found")).toBe("Not sent: pane w1:p9 not found");
     expect(submitNote("agent_not_ready", NO_AGENT_MESSAGE)).toBe("Not sent: no agent is running in this pane. Your message stayed here.");
     expect(submitNote("agent_not_ready", "The agent's current input state is not known")).toBe("Not sent: The agent's current input state is not known");
+    expect(submitNote("agent_not_ready", NO_AGENT_MESSAGE, "kiro")).toBe("Not sent: this PC could not confirm an agent in this pane. Send it from the message box.");
+    expect(submitNote("agent_not_ready", "The agent's current input state is not known", "kiro")).toBe("Not sent: The agent's current input state is not known");
     expect(submitNote("pasted_not_sent", PASTED_NOT_SENT_MESSAGE)).toBe("Not sent: the message is in the terminal's input line. Clear it there, or press Enter there to send it.");
     expect(submitNotTyped("pasted_not_sent")).toBe(false);
   });

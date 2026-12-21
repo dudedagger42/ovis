@@ -16,7 +16,10 @@ export const DISCONNECTED: SubmitResult = { ok: false, code: "disconnected", mes
 const NOT_TRANSMITTED: SubmitResult = { ok: false, code: "not_transmitted", message: "the connection dropped before this message was sent" };
 const CAPABILITIES_UNKNOWN: SubmitResult = { ok: false, code: "capabilities_unknown", message: "this PC has not said yet what it supports; nothing was sent" };
 
-export function submit(conn: SocketState, ports: SocketPorts, paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
+/** `agent_only` on a send: `true` is refused by a PC that cannot check it, `if-supported` goes to such a PC without it */
+export type AgentOnly = boolean | "if-supported";
+
+export function submit(conn: SocketState, ports: SocketPorts, paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, only: AgentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
   const socket = conn.socket;
   if (!ports.connected() || socket === null || conn.mode === "observe") return null;
   if (resendId !== undefined && sendAnyway) return Promise.resolve({ ok: false, code: "invalid_delivery", message: "Use a held-copy resend id only for an immediate chat message" });
@@ -35,6 +38,7 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
       if (holdOnly) return { ok: false, code: "pending_hold_unsupported", message: "Update this PC to hold messages. Nothing was sent." };
       delivery = "queue";
     }
+    const agentOnly = only === true || (only === "if-supported" && conn.features.has("agent-only"));
     const queueAgent = typeof delivery === "object" && conn.features.has("agent-only") ? delivery.queueAgent : undefined;
     if (typeof delivery === "object") delivery = "queue";
     const options = {
@@ -48,7 +52,7 @@ export function submit(conn: SocketState, ports: SocketPorts, paneId: string, te
     if (missing && selection?.expectedTarget !== undefined) return { ok: false, code: "session_target_unsupported", message: "This PC cannot send to the selected conversation. Nothing was sent." };
     if (missing && delivery === "queue" && missing !== "agent-only") return { ok: false, code: "pending_input_unsupported", message: "Update this PC to queue messages." };
     // an older bridge ignores agent_only and would type the message into whatever is in front, a shell too
-    if (agentOnly && missing) return { ok: false, code: "agent_only_unsupported", message: "Update this PC to send this message. Nothing was sent." };
+    if (only === true && missing) return { ok: false, code: "agent_only_unsupported", message: "Update this PC to send this message. Nothing was sent." };
     if (missing === "submit") {
       if (clearDraft !== undefined || sendAnyway) return { ok: false, code: "unsupported", message: "Update this PC to clear a terminal draft before sending. Nothing was sent." };
       ports.rawSend({ type: "input", pane_id: paneId, text: `${payload}\r` });

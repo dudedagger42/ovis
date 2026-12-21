@@ -40,6 +40,7 @@ import { tally, usageCounters, useShownCount } from "../lib/usageCounters.ts";
 import { onQuoted } from "../lib/chatQuote.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { commentsWait, holdsQuoteLine, messageWithComments, replyComments, replyCommentsKey, type ReplyComment } from "../lib/replyComments.ts";
+import { allowShellSends, allowUncheckedSends } from "../lib/shellSends.ts";
 import { ReplyCommentsChip, useReplyComments } from "./ReplyComments.tsx";
 import { LOCAL_MACHINE, paneStorageId } from "../../../../packages/protocol/machines.ts";
 import {
@@ -740,7 +741,8 @@ export function Composer({
         }
         withheldDraft.current = { key: draftKey, replacements };
       }
-      if (typeof result !== "boolean") setNote(result);
+      // Send to the shell (or Send anyway) then sends what the box holds, attachments and all
+      if (typeof result !== "boolean") setNote(typeof result === "object" && "shell" in result ? { ...result, shell: null } : result);
       if (acknowledged === null) return;
       const { text: left, edited } = acknowledged;
       // a sent image's label typed again is text
@@ -832,7 +834,7 @@ export function Composer({
       if (result === true) sent?.();
       if (draft !== undefined) { if (result === true) setNote(null); else if (result !== false) setNote(draftSendNote(result, draft)); return; }
       if (typeof result === "string" && !showsAnswer(result, askedOf)) return;
-      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
+      if (typeof result !== "boolean") setNote(typeof result === "string" || "withheld" in result || "shell" in result ? result : "plain" in result && result.plain === true ? result.note : submitNote("input_draft", result.note));
     };
     const unconfirmed = (): void => {
       const note = t("Not confirmed. Check the terminal before sending again.");
@@ -855,6 +857,10 @@ export function Composer({
   }, [connected, draftKey, sending]);
   const sendQuick = useCallback((reply: string) => sendBeside(() => onSend(reply)), [onSend, sendBeside]);
   const sendDraft = useCallback((draft: string) => sendBeside(() => onSend(draft, draft), draft), [onSend, sendBeside]);
+  const sendUnconfirmed = useCallback((reply: string | null) => {
+    if (agent === null) allowShellSends(machineId, paneId); else allowUncheckedSends(machineId, paneId);
+    if (reply === null) send(); else sendQuick(reply);
+  }, [agent, machineId, paneId, send, sendQuick]);
   // Send it and Take it back act on the message Claude Code's box holds, which the PC checks, never on what this box holds
   // now: it may have been edited, or a quick reply never put the message here
   const sendWithheld = useCallback((message: string) => sendBeside(() => onSend(message, undefined, false, false, false, false, "send"), undefined, () => {
@@ -1024,7 +1030,7 @@ export function Composer({
         cannotSend={!connected || uploading || roomless !== undefined || sending || (text.trim().length === 0 && carried.length === 0)}
         onRetry={retryUpload} onPasteAsText={pasteAttachmentAsText} onSendDraft={sendDraft}
         onSendOver={(clearDraft, sendAnyway) => send(clearDraft, sendAnyway)}
-        onSendWithheld={sendWithheld} onTakeBack={takeBack} />
+        onSendWithheld={sendWithheld} onTakeBack={takeBack} agentRuns={agent !== null} onSendUnconfirmed={sendUnconfirmed} />
 
       {hasSideQuestions && (
         <Suspense fallback={null}>

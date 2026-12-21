@@ -22,10 +22,14 @@ export interface ComposerNoteLineProps {
   onSendWithheld: (message: string) => void;
   /** Take it back on a withheld note: Claude Code's box cleared, the message kept here */
   onTakeBack: (message: string) => void;
+  /** the page reads an agent in the pane */
+  agentRuns: boolean;
+  /** Send to the shell, or Send anyway over an agent the PC could not confirm, for a message kept back for want of one */
+  onSendUnconfirmed: (message: string | null) => void;
 }
 
 /** Why the message in the box did not go: on the box's top edge, read with it, its one way on beside it. */
-export function ComposerNoteLine({ note, attachments, connected, sending, cannotSend, onRetry, onPasteAsText, onSendDraft, onSendOver, onSendWithheld, onTakeBack }: ComposerNoteLineProps) {
+export function ComposerNoteLine({ note, attachments, connected, sending, cannotSend, onRetry, onPasteAsText, onSendDraft, onSendOver, onSendWithheld, onTakeBack, agentRuns, onSendUnconfirmed }: ComposerNoteLineProps) {
   const t = useT();
   const failed = note !== null && typeof note === "object" && "failure" in note ? note : null;
   const pastedNote = note !== null && typeof note === "object" && "pastedAttachment" in note ? note : null;
@@ -45,6 +49,8 @@ export function ComposerNoteLine({ note, attachments, connected, sending, cannot
         : note.lines === 1
           ? t("Attached 1 line ({chars} chars) as {name}.", { chars: formatChars(note.chars), name: pastedTile.file.name })
           : t("Attached {lines} lines ({chars} chars) as {name}.", { lines: formatChars(note.lines), chars: formatChars(note.chars), name: pastedTile.file.name })
+    : "shell" in note && agentRuns && note.unchecked
+      ? t("Not sent: this PC could not confirm an agent in this pane. If the agent has exited, Send anyway could run your text in a shell. Your message stayed here.")
     : note.note;
   if (note === null || noteLine === null) return null;
   const isInfo = pastedNote !== null;
@@ -78,6 +84,10 @@ export function ComposerNoteLine({ note, attachments, connected, sending, cannot
           ? <div className="composer-note-actions flex gap-[var(--space-2)] ml-auto">
             <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={!connected || sending} onClick={() => onSendWithheld(note.withheld)}>{t("Send it")}</button>
             <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={!connected || sending} onClick={() => onTakeBack(note.withheld)}>{t("Take it back")}</button>
+          </div>
+        : "shell" in note
+          ? (!agentRuns || note.unchecked) && <div className="composer-note-actions flex gap-[var(--space-2)] ml-auto">
+            <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={note.shell === null ? cannotSend : !connected || sending} onClick={() => onSendUnconfirmed(note.shell)}>{agentRuns ? t("Send anyway") : t("Send to the shell")}</button>
           </div>
         : <div className="composer-note-actions flex gap-[var(--space-2)] ml-auto">
           {"draft" in note && <button type="button" className={COMPOSER_NOTE_ACTION_CLS} disabled={!connected || sending} onClick={() => onSendDraft(note.draft)}>{t("Send it")}</button>}

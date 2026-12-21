@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { loadChatView } from "../components/chatViewLoader.ts";
 import { prefetchPaneConversation } from "./api.ts";
-import { holdChatForAgentOnly, PaneLenses } from "./paneLens.ts";
+import { PaneLenses } from "./paneLens.ts";
+import { shellTerminal } from "./shellSends.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
 import { clearViewStorageCache, readStoredView, writeStoredView } from "./viewStorageCache.ts";
 import type { PaneView } from "./actions.ts";
@@ -112,7 +113,7 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
   }, [agentlessPane]);
   // A message the user sent from this chat and the agent has not answered yet keeps the chat as well: a slow agent start on a
   // phone's link or a Windows host reads as "no agent" for longer than the grace, and a send must never move the user
-  // out of the chat they sent it from. Should the agent really be gone, the next message is kept from the shell below
+  // out of the chat they sent it from. Should the agent really be gone, the next message is kept from the shell (shellSends.ts)
   const sendWaiting = useSyncExternalStore(subscribeWaitingSends, () => selectedPaneId !== null && waitingSendLeft(selectedMachineId, selectedPaneId) > 0);
   // a send that waits longer than its own timeout (WAITING_SEND_MS) no longer holds the chat: re-read when it runs out
   const [ranOut, runOut] = useState(0);
@@ -153,13 +154,6 @@ export function usePaneLens({ settings, selectedPaneId, selectedMachineId, selec
     if (keyChanged && terminalPeek !== null) setTerminalPeek(null);
   }
   view = shown;
-  // A chat this pane would not open on its own with no agent is up only because it was kept, and a send from it may
-  // reach the shell the agent left: it goes to an agent alone (useTerminalSends.ts). A chat the user picked, or the
-  // pane's own default, sends as it always did
-  const agentOnlyPane = agentless && selectedPaneId !== null && view === "chat"
-    && storedView(lenses, viewPicks, selectedPaneId, selectedMachineId, false, terminalAttach, false) === "terminal"
-    ? paneStorageId(selectedMachineId, selectedPaneId) : null;
-  useLayoutEffect(() => agentOnlyPane === null ? undefined : holdChatForAgentOnly(agentOnlyPane), [agentOnlyPane]);
   // the key of the last render that drew this pane as a chat with the pane in the roster
   if (selectedPane !== null && selectedPaneId !== null) chatPane.current = shown === "chat" ? lensKey : null;
   const pressDepsRef = useRef({ lenses, viewPicks, attachOn });
@@ -187,10 +181,11 @@ export function usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setT
 }) {
   const agentOfRef = useRef(agentOf);
   agentOfRef.current = agentOf;
-  const remember = useCallback((machineId: string, paneId: string, next: PaneView) => {
+  // `source` null is the app's own move, not the user's pick: it makes no chat with a shell, and undoes none
+  const remember = useCallback((machineId: string, paneId: string, next: PaneView, source: TelemetryViewSource | null) => {
     const key = lensOwner(machineId, paneId);
     setViewPicks((current) => current.get(key) === next ? current : new Map(current).set(key, next));
-    writeStoredView(machineId, paneId, next);
+    writeStoredView(machineId, paneId, next, source === null ? undefined : shellTerminal(machineId, paneId));
   }, []);
 
   const pickView = useCallback((machineId: string, paneId: string, next: PaneView, source: TelemetryViewSource | null) => {
@@ -199,7 +194,7 @@ export function usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setT
       prefetchPaneConversation(paneId, machineId, HISTORY_PROMPTS);
     }
     tally(() => counters.viewSwitch(next, agentOfRef.current(machineId, paneId), source, machineId));
-    remember(machineId, paneId, next);
+    remember(machineId, paneId, next, source);
   }, [counters, remember]);
 
   const setView = useCallback(
@@ -208,7 +203,7 @@ export function usePaneViewPicks({ setViewPicks, setNotificationViewTarget, setT
       setLens((current) => ({ ...current, view: next }));
       setAutoSelected(false);
       if (selectedPaneId === null) return;
-      if (next === view) remember(selectedMachineId, selectedPaneId, next);
+      if (next === view) remember(selectedMachineId, selectedPaneId, next, source);
       else pickView(selectedMachineId, selectedPaneId, next, source);
     },
     [pickView, selectedPaneId, selectedMachineId, remember, view],

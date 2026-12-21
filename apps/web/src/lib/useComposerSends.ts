@@ -6,7 +6,9 @@ import { composerDelivery, composerMessage, pendingActionUncertain, submitNote, 
 import type { PaneSubmitRetention } from "./paneSubmitRetention.ts";
 import { pendingMessages, UNCONFIRMED_SEND } from "./pendingMessages.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
-import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
+import { FALLBACK_ENTER_WITHHELD_MESSAGE, NO_AGENT_MESSAGE } from "../../../../packages/protocol/submit-outcome.ts";
+import { holdsQuoteLine } from "./replyComments.ts";
+import { shellSendsAllowed } from "./shellSends.ts";
 import { rememberWaitingSend, stampedBaseline, waitingBaseline, waitingKey } from "./sentWaiting.ts";
 import { composerDraftKey, composerDrafts } from "./composerDraft.ts";
 import type { AgentStatus, InteractivePrompt, PromptAnswer } from "../../../../packages/protocol/protocol.ts";
@@ -199,7 +201,10 @@ export function useComposerSends(deps: ComposerSendsDeps) {
         }
       }
       const selection = selected ? { expectedTarget, current, openCode: agent === "opencode" } : undefined;
-      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection);
+      // a draft once marked for an agent alone goes to a shell the user allowed; quoted lines never do
+      const quoted = holdsQuoteLine(text);
+      const only = agentOnly && (quoted || pane === null || !shellSendsAllowed(machineId, pane));
+      const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, only, hold, command, selection);
       return result === null ? false : result.then((answer) => {
         // Neither a dropped connection nor a cleared old draft proves this message was typed.
         // Without a receipt, leave the retryable composer text and report the uncertainty.
@@ -208,7 +213,16 @@ export function useComposerSends(deps: ComposerSendsDeps) {
             composerDrafts.forgetCommand(draftKey, command);
           }
           if (agent === "claude" && answer.code === "submit_partial" && answer.message === FALLBACK_ENTER_WITHHELD_MESSAGE && socket?.withheldEnter()) return withheldRefusal(text);
-          return submitRefusal(answer.code, answer.message, answer.draft, answer.box, agent);
+          // the message box's own note says no agent runs, and ComposerNoteLine says otherwise while the page reads one:
+          // submitNote's line for an agent is for the queued rows, which send from the box
+          const refusal = submitRefusal(answer.code, answer.message, answer.draft, answer.box, answer.message === NO_AGENT_MESSAGE ? null : agent);
+          const noAgent = answer.code === "agent_only_unsupported" || (answer.code === "agent_not_ready" && answer.message === NO_AGENT_MESSAGE);
+          if (!noAgent || (quoted && agentOnly) || hold || typeof refusal !== "string") return refusal;
+          // Send anyway only for a send that was checked for being over a live agent: a comment's or a marked draft's, a
+          // queued one and one bound to a Claude or Codex conversation would be checked again all the same
+          const bound = selection?.expectedTarget !== undefined && !selection.openCode;
+          const unchecked = answer.code === "agent_not_ready" && !agentOnly && !bound && typeof delivery !== "object" && clearDraft === undefined && !sendAnyway;
+          return { note: refusal, shell: text, unchecked };
         }
         if (selection && !selection.current()) return true;
         if (answer.unconfirmed && pane !== null) pendingMessages.keepUnconfirmed(paneStorageId(machineId, pane), text);

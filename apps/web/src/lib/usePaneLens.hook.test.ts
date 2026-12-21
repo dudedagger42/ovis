@@ -5,10 +5,10 @@ import * as api from "./api.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { DEFAULT_SETTINGS, type Settings } from "./settings-model.ts";
 import { paneLifetimes } from "./paneLifetime.ts";
-import { chatForAgentOnly } from "./paneLens.ts";
-import { paneStorageId } from "../../../../packages/protocol/machines.ts";
+import { chatAgentOnly } from "./shellSends.ts";
+import { storedShellPick } from "./viewStorageCache.ts";
 import { currentWaitingSends, dismissWaitingSend, rememberWaitingSend, waitingKey, WAITING_SEND_MS } from "./sentWaiting.ts";
-import { AGENT_GONE_GRACE, usePaneLens, usePaneLensState } from "./usePaneLens.ts";
+import { AGENT_GONE_GRACE, usePaneLens, usePaneLensState, usePaneViewPicks } from "./usePaneLens.ts";
 import type { PaneView } from "./actions.ts";
 import type { NotificationTarget } from "./notificationTarget.ts";
 import type { TerminalPeek } from "./terminalPeek.ts";
@@ -207,22 +207,6 @@ describe("usePaneLens keeps a chat the user is in", () => {
     } finally { AGENT_GONE_GRACE.ms = was; }
   });
 
-  it("sends for an agent alone while a chat is only kept up over no agent, from the first moment", async () => {
-    for (const [paneId, defaultView, kept] of [["w1:p9", "terminal", true], ["w1:p10", "chat", false]] as const) {
-      const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView });
-      const key = paneStorageId("local", paneId);
-      link({ machine_id: "local", pane_id: paneId, view: "chat" });
-      await page.render(createElement(Probe, { paneId, agent: "codex", tick: 1 }));
-      link(null);
-      expect(chatForAgentOnly(key)).toBe(false);
-      await page.render(createElement(Probe, { paneId, agent: null, tick: 2 }));
-      expect(seen.view).toBe("chat");
-      expect(chatForAgentOnly(key)).toBe(kept);
-      await page.render(createElement(Probe, { paneId, agent: "codex", tick: 3 }));
-      expect(chatForAgentOnly(key)).toBe(false);
-    }
-  });
-
   it("keeps the chat past the grace while a message sent from it waits for its answer", async () => {
     const was = AGENT_GONE_GRACE.ms;
     AGENT_GONE_GRACE.ms = 30;
@@ -256,25 +240,6 @@ describe("usePaneLens keeps a chat the user is in", () => {
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
       expect(seen.view).toBe("terminal");
       dismissWaitingSend(waitingKey("local", "w1:p8"), id);
-    } finally { AGENT_GONE_GRACE.ms = was; }
-  });
-
-  it("still sends for an agent alone while a waiting send holds the chat past the grace", async () => {
-    const was = AGENT_GONE_GRACE.ms;
-    AGENT_GONE_GRACE.ms = 30;
-    try {
-      const { seen, Probe, link } = harness({ ...DEFAULT_SETTINGS, defaultView: "terminal" });
-      const key = waitingKey("local", "w1:p12");
-      link({ machine_id: "local", pane_id: "w1:p12", view: "chat" });
-      await page.render(createElement(Probe, { paneId: "w1:p12", agent: "codex", tick: 1 }));
-      link(null);
-      await act(async () => { rememberWaitingSend(key, "hello"); });
-      await page.render(createElement(Probe, { paneId: "w1:p12", agent: null, tick: 2 }));
-      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)); });
-      expect(seen.view).toBe("chat");
-      expect(chatForAgentOnly(paneStorageId("local", "w1:p12"))).toBe(true);
-      await act(async () => { dismissWaitingSend(key, currentWaitingSends(key)[0]!.id); });
-      expect(chatForAgentOnly(paneStorageId("local", "w1:p12"))).toBe(false);
     } finally { AGENT_GONE_GRACE.ms = was; }
   });
 
@@ -315,5 +280,49 @@ describe("usePaneLens keeps a chat the user is in", () => {
     await act(async () => { paneLifetimes.observe([machine("L2")]); });
     await page.render(createElement(Probe, { paneId: "w1:p6", agent: "codex", tick: 3 }));
     expect(seen.view).toBe("terminal");
+  });
+});
+
+describe("usePaneViewPicks", () => {
+  let page: Page;
+  beforeEach(() => { page = openPage(); });
+  afterEach(async () => { await page.close(); });
+
+  it("makes a chat with the shell of the user's Chat pick over no agent, not of the app's own move", async () => {
+    const draw = (lifetime: string) => paneLifetimes.observe([{ id: "picks-pc", snapshot: { herdr_lifetime: lifetime, panes: [{ pane_id: "w9:p1", terminal_id: "t9" }, { pane_id: "w9:p2", terminal_id: "t10" }] } }] as unknown as Parameters<typeof paneLifetimes.observe>[0]);
+    draw("picks");
+    let picks!: ReturnType<typeof usePaneViewPicks>;
+    function Probe() {
+      picks = usePaneViewPicks({
+        setViewPicks: noop, setNotificationViewTarget: noop, setTerminalPeek: noop, setLens: noop, setAutoSelected: noop,
+        selectedPaneId: "w9:p1", selectedMachineId: "picks-pc", view: "chat", agentOf: () => null, counters: { viewSwitch: noop },
+      });
+      return null;
+    }
+    await page.render(createElement(Probe));
+    await act(async () => { picks.pickView("picks-pc", "w9:p2", "chat", null); });
+    expect(chatAgentOnly("picks-pc", "w9:p2", "ls")).toBe(true);
+    // Chat pressed on the pane already showing it
+    await act(async () => { picks.setView("chat", "header"); });
+    expect(chatAgentOnly("picks-pc", "w9:p1", "ls")).toBe(false);
+  });
+
+  it("makes no shell pick of Chat reopened after the pane's agent exited", async () => {
+    const draw = (agent: string | null) => paneLifetimes.observe([{ id: "reread-pc", snapshot: { herdr_lifetime: "reread", panes: [{ pane_id: "w9:p3", terminal_id: "t11", ...(agent ? { agent } : {}) }] } }] as unknown as Parameters<typeof paneLifetimes.observe>[0]);
+    let picks!: ReturnType<typeof usePaneViewPicks>;
+    function Probe() {
+      picks = usePaneViewPicks({
+        setViewPicks: noop, setNotificationViewTarget: noop, setTerminalPeek: noop, setLens: noop, setAutoSelected: noop,
+        selectedPaneId: "w9:p3", selectedMachineId: "reread-pc", view: "terminal", agentOf: () => null, counters: { viewSwitch: noop },
+      });
+      return null;
+    }
+    await page.render(createElement(Probe));
+    draw("claude");
+    draw(null);
+    // the pane fell back to the terminal; Chat is tapped to reread, and something is sent
+    await act(async () => { picks.setView("chat", "header"); });
+    expect(chatAgentOnly("reread-pc", "w9:p3", "ls")).toBe(true);
+    expect(storedShellPick("reread-pc", "w9:p3")).toBeNull();
   });
 });

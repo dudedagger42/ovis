@@ -26,6 +26,7 @@ import { SplitDividers } from "./components/SplitDividers.tsx";
 import { SplitDropPreview } from "./components/SplitDropPreview.tsx";
 import { CrashProbe, RegionCrash } from "./components/AppCrash.tsx";
 import { RenderBoundary } from "./components/RenderBoundary.tsx";
+import { noteTerminalAttach } from "./lib/shellSends.ts";
 import { storedView, type usePaneLens, type usePaneLensState, type usePaneViewPicks } from "./lib/usePaneLens.ts";
 import { tally, usageCounters } from "./lib/usageCounters.ts";
 import { useT } from "./lib/i18n.ts";
@@ -164,6 +165,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
         const workspace = other ? other.workspace : selectedWorkspace;
         const slotSnapshot = other ? other.machine?.snapshot ?? null : snapshot;
         const attach = other ? other.attach : terminalAttach;
+        noteTerminalAttach(machineId, attach);
         const rect = rects?.get(slot);
         const side = paneSplit ? slotSide(split!, slot) : null;
         const lensOf = (item: HerdrPane): PaneView => active && item.pane_id === selectedPaneId ? view
