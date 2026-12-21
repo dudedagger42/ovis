@@ -875,6 +875,35 @@ describe("pre-session Claude target", () => {
     expect(target.current()).toBe(false);
   });
 
+  it("refuses when another Claude takes the pane during the last dialog read", async () => {
+    spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
+    current = "claude-pending-swap";
+    processes(4401);
+    let reads = 0;
+    expect(await claudePendingTarget(current).confirm(async () => {
+      if (++reads === 2) processes(4402);
+      return true;
+    })).toBe(false);
+  });
+
+  it("takes no unreadable PID record for a Claude with no session", async () => {
+    const pid = 4_190_002;
+    const dir = mkdtempSync(join(tmpdir(), "ovis-pending-"));
+    // a directory where the record should be: there, and not readable as one
+    mkdirSync(join(dir, "sessions", `${pid}.json`), { recursive: true });
+    claudeSessions.processDirs.set(`${pid}\0claude`, { read: { source: { state: "override", dir }, legacy: dir }, at: Date.now() });
+    try {
+      current = "claude-pending-unread";
+      processes(pid);
+      expect(await claudePendingTarget(current).confirm()).toBe(false);
+      rmSync(join(dir, "sessions"), { recursive: true });
+      expect(await claudePendingTarget(current).confirm()).toBe(true);
+    } finally {
+      claudeSessions.processDirs.delete(`${pid}\0claude`);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses when the dialog no longer matches", async () => {
     spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue(null);
     processes(4201);
