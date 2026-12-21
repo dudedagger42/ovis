@@ -994,7 +994,7 @@ it("gives a watch-only box's chips no x", async () => {
 
 it("fetches a chip's picture over a relay before drawing it", async () => {
   spyOn(transport, "usesRelay").mockReturnValue(true);
-  spyOn(transport, "serverResourceUrl").mockResolvedValue("blob:relayed-picture");
+  spyOn(transport, "serverResourceUrl").mockImplementation(() => Promise.resolve("blob:relayed-picture"));
   composerDrafts.set(draftKey, `@${path("a")} why?`, "replace");
   await open();
   await act(async () => { await Promise.resolve(); });
