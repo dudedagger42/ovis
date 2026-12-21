@@ -410,7 +410,7 @@ const AgentItem = memo(function AgentItem({ base, agent, agentLabel, count, rowT
   const { machine } = base;
   const live = useRosterPane(machine.id, base.entry.pane);
   // `base` carries a name just typed here; a label the roster changes is structural, so `base` has that too
-  const pane = live.label === base.entry.pane.label ? live : { ...live, label: base.entry.pane.label };
+  const pane = live.label === base.entry.pane.label ? live : { ...live, label: base.entry.pane.label ?? null };
   const entry = { ...base.entry, pane, agent, agentLabel };
   const row = { machine, entry };
   const { online, title, ownTitle, name, mark, context, place, markKind, tokens } = describeAgent(row, oneLine, count, rowTokens, t, autoLabels);
@@ -557,13 +557,13 @@ export const AgentSidebar = memo(function AgentSidebar({ machines: rawStructure,
     const key = paneLabelKey(machine.id, entry.pane.pane_id);
     const before = labels.get(key);
     const was = (entry.pane.label ?? "").trim() || null;
-    setLabels((held) => new Map(held).set(key, { label: label === "" ? null : label, was: before?.was ?? was, settledAt: null }));
+    setLabels((held) => new Map(held).set(key, { label: label === "" ? null : label, was: before === undefined ? was : before.was, settledAt: null }));
     return renamePane(entry.pane.pane_id, label, machine.id).then(() => {
       setLabels((held) => { const own = held.get(key); return own === undefined ? held : new Map(held).set(key, { ...own, settledAt: Date.now() }); });
       // a roster that never moves (the same label again) lets go too
       globalThis.setTimeout(() => setLabels((held) => settledPaneLabels(latestRoster.current, held, Date.now())), PANE_LABEL_SETTLE_MS + 100);
     }, (reason: unknown) => {
-      setLabels((held) => { const next = new Map(held); if (before === undefined) next.delete(key); else next.set(key, before); return next; });
+      setLabels((held) => { const next = new Map(held); if (before === undefined) next.delete(key); else next.set(key, before); return settledPaneLabels(latestRoster.current, next, Date.now()); });
       throw reason;
     });
   };
