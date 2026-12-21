@@ -116,6 +116,7 @@ describe("a desktop link to a pane the cached roster lacks", () => {
   let page: Page;
   let take: (target: NotificationTarget) => void;
   let pick: (machineId: string, paneId: string | null) => void;
+  let deliver: (roster: Machine[]) => void;
   let shown: { pane: string | null; note: LinkNote | "copied" | null };
   let misses: number;
   let reads = 0;
@@ -167,7 +168,10 @@ describe("a desktop link to a pane the cached roster lacks", () => {
         if (!value) waiting = true;
         else if (waiting) settle();
       };
-      const machinesRef = useRef(machines);
+      const [roster, setRoster] = useState(machines);
+      deliver = setRoster;
+      const machinesRef = useRef(roster);
+      machinesRef.current = roster;
       const pendingLink = useRef<AppLink | null>(null);
       const pendingFile = useRef<string | null>(null);
       const selectionHint = useRef(null);
@@ -175,7 +179,7 @@ describe("a desktop link to a pane the cached roster lacks", () => {
       const rosterSeq = useRef(0);
       const selectionSince = useRef(0);
       const movingPanes = useRef(new Set<string>());
-      const selectedMachine = machines.find((machine) => machine.id === selectedMachineId);
+      const selectedMachine = roster.find((machine) => machine.id === selectedMachineId);
       const { selectTargetRef, selectTarget } = useSelectTarget({
         selectedMachineId, setConnected: noop, setConnectedBefore: noop, setSelectedMachineId, setSelectedPaneId, setAutoSelected: noop,
         setDrawerOpen: noop, setOutputStopped: noop, setNotificationViewTarget: noop, setTerminalPeek: noop, pendingLink, pendingFile,
@@ -231,7 +235,7 @@ describe("a desktop link to a pane the cached roster lacks", () => {
     expect(shown).toEqual({ pane: null, note: "workspace-closed" });
     expect(misses).toBe(1);
     // a later roster does not put another pane in its place; a pick does
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    await act(async () => { deliver([{ ...machines[0]!, snapshot: { ...machines[0]!.snapshot!, panes: [...machines[0]!.snapshot!.panes] } }]); });
     expect(shown.pane).toBeNull();
     await act(async () => { pick("local", "t2"); });
     expect(shown.pane).toBe("t2");
