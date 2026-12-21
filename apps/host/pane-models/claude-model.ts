@@ -33,26 +33,35 @@ async function askClaude(): Promise<ClaudeModelInfo[] | null> {
   return answer === null ? null : initializeModels(answer);
 }
 
+/** A row that draws Claude's logo, or a `Claude Code v…` title a narrow pane draws without it. */
+const HEADER_MARK = /^ *(?:▐▛███|Claude Code v\d)/u;
+/** The title beside the logo; only under it does the next row name the model. */
+const HEADER_TITLE = /^ ▐▛███[▛▜][█▌] +Claude Code v\d/u;
+/** `▝▜██████▀  Opus 5.5 with medium effort · Claude Pro`: the whole name, so a header wrapped short of its `·` is none. */
+const HEADER_MODEL = /^▝▜█+[▀▛]▘? +(.+?)(?: with (low|medium|high|xhigh|max) effort)? · /u;
+const EFFORT_COMMAND = /^❯\s\/effort(?:\s+[a-z]+)?\s*$/u;
+const EFFORT_RESULT = /^ +⎿\s+Set effort level to (low|medium|high|xhigh|max)\b/u;
+
 /**
- * The model and effort Claude's screen shows before its first turn, while no transcript exists to read them from: its
- * header ("Opus 5.5 with high effort · Claude Team": the model by the name the list gives it) and the result line of
- * the last `/effort` ("Set effort level to high (saved as ...)"), which comes after the header and so wins. Null where
- * the screen shows neither. A line that stood before a change is no confirmation of it: the caller compares this read
- * to the one it made before typing (typed-model.ts), and only the latest line counts.
+ * The model and effort Claude's screen shows before its first turn, while no transcript exists to read them from: the
+ * header of the Claude that runs now (the last one drawn; the model by the name the list gives it) and the results of the
+ * `/effort`s run below it. Text anywhere else counts for nothing: an older Claude's header, a message or a launch
+ * command may say the same words. Null where that header is not there whole (a narrow pane, or one scrolled off). A line
+ * that stood before a change is no confirmation of it: the caller compares this read to the one it made before typing
+ * (typed-model.ts).
  */
 export function claudeScreenSetting(screen: string, listed: readonly ClaudeModelInfo[]): PaneModelSelection | null {
-  const names = [...claudeChoices(listed).values()].map(({ choice }) => choice).sort((a, b) => b.label.length - a.label.length);
-  let model: string | null = null, effort: string | null = null;
-  for (const line of screen.split("\n")) {
-    const header = /^\W*(.+?) with (\w+) effort\b/.exec(line);
-    if (header) {
-      const named = names.find(({ label }) => header[1]!.trim().endsWith(label));
-      if (named) { model = named.id; effort = header[2]!; }
-    }
-    const set = /Set effort level to (\w+)/.exec(line);
-    if (set) effort = set[1]!;
+  const lines = screen.split(/\r?\n/u);
+  const at = lines.findLastIndex((line) => HEADER_MARK.test(line));
+  if (at < 0 || !HEADER_TITLE.test(lines[at]!)) return null;
+  const header = HEADER_MODEL.exec(lines[at + 1] ?? "");
+  const named = header && [...claudeChoices(listed).values()].find(({ choice }) => choice.label === header[1]);
+  if (!header || !named) return null;
+  let effort: string | null = header[2] ?? null;
+  for (let row = at + 2; row < lines.length - 1; row += 1) {
+    if (EFFORT_COMMAND.test(lines[row]!)) effort = EFFORT_RESULT.exec(lines[row + 1]!)?.[1] ?? effort;
   }
-  return model === null ? null : { model, effort };
+  return { model: named.choice.id, effort };
 }
 
 const kept = keptList(askClaude);

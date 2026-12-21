@@ -226,6 +226,8 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
 
   function claudeTerminal(read: () => { model: string | null; history: string }, send: (text: string) => void) {
     const foreground = { pid: 7 };
+    // a screen with no header: a test of a fresh Claude draws its own
+    spy(herdr, "paneRead", (async () => ({ text: "" })) as unknown as typeof herdr.paneRead);
     useTerminalCommandDeps({ heldApprovals: () => [], freeInput: async () => {}, inputEmpty: async () => true });
     restores.push(() => useTerminalCommandDeps(null));
     spy(runtime, "coreConnection", (() => ({
@@ -331,8 +333,10 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
   /** Claude 2.1.353's screen before its first turn: its header, and the result of an `/effort` once one ran. */
   const screenShows = (set: string | null) => {
     spy(claude, "claudeModelList", async () => [{ value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus 5.5", supportedEffortLevels: ["medium", "high"] }]);
-    spy(herdr, "paneRead", (async () => ({
-      text: ["▝▜██████▀  Opus 5.5 with medium effort · Claude Team", ...set === null ? [] : [`  ⎿  Set effort level to ${set} (saved)`], "❯"].join("\n"),
+    spy(herdr, "paneRead", (async ({ source }: { source: string }) => ({
+      // the header and results are on the live screen (`detection`), whatever a scrolled view shows
+      text: source !== "detection" ? "" : [" ▐▛███▛█   Claude Code v2.1.353", "▝▜██████▀  Opus 5.5 with medium effort · Claude Team",
+        ...set === null ? [] : ["❯ /effort high", `  ⎿  Set effort level to ${set} (saved)`], "❯"].join("\n"),
     })) as unknown as typeof herdr.paneRead);
   };
 
@@ -346,6 +350,25 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     expect(listed.body["current"]).toEqual({ model: "claude-opus-5-5", effort: "medium" });
     expect(await json(await route(paneId, { binding: listed.body["binding"], effort: "high" }))).toMatchObject({ status: 200, body: { applied: true, current: { effort: "high" } } });
     expect(sent).toEqual(["/effort high"]);
+  });
+
+  it("confirms no effort pick from a line that stood while the screen could not be read before it", async () => {
+    const paneId = freshPane();
+    panes({ [paneId]: showing("s1", "claude") });
+    const sent: string[] = [];
+    claudeTerminal(() => UNUSED, text => { sent.push(text); });
+    screenShows("high");
+    const binding = (await json(await route(paneId))).body["binding"];
+    const shown = herdr.paneRead;
+    let failures = 0;
+    spy(herdr, "paneRead", (async (...args: Parameters<typeof herdr.paneRead>) => {
+      // the read before the pick fails; the screen answers again afterwards
+      if (failures++ === 1) throw new herdr.HerdrError("timeout", "no answer");
+      return shown(...args);
+    }) as typeof herdr.paneRead);
+    const picked = await json(await route(paneId, { binding, effort: "high" }));
+    expect(picked.body["applied"]).not.toBe(true);
+    expect(sent).toEqual([]);
   });
 
   it("types no effort into a fresh Claude whose session is not identified, whatever its screen shows", async () => {

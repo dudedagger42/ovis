@@ -174,12 +174,15 @@ function claudeRefusal(turns: readonly ConversationTurn[]): { id: string; text: 
   return null;
 }
 
-/** The model and effort on Claude's screen now (claudeScreenSetting), or null where it cannot be read. */
+/**
+ * The model and effort on Claude's live screen (claudeScreenSetting), or null where it shows none. A failed read rejects:
+ * taken as "nothing known", it would let a line that already stood confirm the pick typed after it.
+ */
 async function claudeScreenShows(paneId: string): Promise<PaneModelSelection | null> {
   const listed = await claudeModelList();
   if (listed === null) return null;
-  const read = await paneRead({ paneId, source: "visible", format: "text" }).catch(() => null);
-  return read === null ? null : claudeScreenSetting(read.text, listed);
+  const { text } = await paneRead({ paneId, source: "detection", format: "text" });
+  return claudeScreenSetting(text, listed);
 }
 
 const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | undefined): Promise<ModelControl | null> => typedTerminalControl(pane, {

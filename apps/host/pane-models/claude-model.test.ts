@@ -5,6 +5,7 @@ import { ConversationReadPending } from "../agents/common/conversation-shared.ts
 import { claudeChoices, claudeModelControl, claudeScreenSetting, claudeModelList, type ClaudeModelSources } from "./claude-model.ts";
 import { initializeModels } from "../agents/claude/claude-models.ts";
 import { ModelChangeFailed, ModelChangeUnconfirmed } from "../agents/common/model-control.ts";
+import { CLAUDE_EFFORT_SET } from "../panes/prompt.fixture.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 // Claude Code 2.1.330's answer to `initialize`, and its transcript as recorded: /model sonnet, /effort high, /model
@@ -256,3 +257,32 @@ it("confirms an effort pick from the screen where there is no transcript: not fr
   const stale = claudeModelControl({ offered: async () => LISTED, confirmMs: 0, reported: async () => claudeScreenSetting(SCREEN("medium"), LISTED)!, type: async () => null });
   expect(await stale.change({ effort: "low" }).catch((error: unknown) => error)).toEqual(new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal"));
 });
+
+// recorded: the 2.1.303 header with its effort, the 40-column layout of 2.1.304, the rows `/effort` leaves (2.1.311)
+const WIDE = fixture("claude-diff-panel-2.1.303-one-korean-180.txt").replaceAll("\r", "").split("\n").slice(1, 4).join("\n");
+const NARROW = fixture("claude-rewind-2.1.304-closed-40.txt");
+const OPUS_HIGH = WIDE.replace("with medium effort", "with high effort");
+const HAIKU = fixture("claude-question-words-2.1.311-120.txt").replaceAll("\r", "").split("\n").slice(0, 3).join("\n");
+
+it("reads only the header of the Claude that runs now and the /effort results under it", () => {
+  const opus = (effort: string | null) => ({ model: "claude-opus-5-5", effort });
+  const haiku = { model: "claude-haiku-5-5", effort: null };
+  expect(claudeScreenSetting(WIDE, LISTED)).toEqual(opus("medium"));
+  expect(claudeScreenSetting(`${WIDE}\n${CLAUDE_EFFORT_SET}`, LISTED)).toEqual(opus("medium"));
+  expect(claudeScreenSetting(`${OPUS_HIGH}\n${CLAUDE_EFFORT_SET}`, LISTED)).toEqual(opus("medium"));
+  // quit Opus, started Haiku in the same terminal: nothing of the old one counts
+  expect(claudeScreenSetting(`${OPUS_HIGH}\n${CLAUDE_EFFORT_SET}\n$ claude --model haiku\n${HAIKU}\n❯`, LISTED)).toEqual(haiku);
+  // words in a message or a launch command name nothing
+  for (const words of ["❯ Set effort level to max", "  ⎿  Set effort level to max", "❯ Compare Opus 5.5 with max effort", "Opus 5.5 with max effort · now"]) {
+    expect(claudeScreenSetting(`${WIDE}\n${words}\n❯`, LISTED)).toEqual(opus("medium"));
+    expect(claudeScreenSetting(`$ claude "${words}"\n${HAIKU}`, LISTED)).toEqual(haiku);
+    expect(claudeScreenSetting(`${words}\n❯`, LISTED)).toBeNull();
+  }
+  // a narrow pane (the title above the logo, no logo at all, a wrapped header) names nothing, nor does an older header
+  expect(claudeScreenSetting(NARROW, LISTED)).toBeNull();
+  expect(claudeScreenSetting(`${OPUS_HIGH}\n$ claude\n${NARROW}`, LISTED)).toBeNull();
+  expect(claudeScreenSetting(`${OPUS_HIGH}\n$ claude\n  Claude Code v2.1.304\n`, LISTED)).toBeNull();
+  expect(claudeScreenSetting(`${OPUS_HIGH}\n$ claude\n ▐▛███▛█   Claude Code v2.1.304\n▝▜██████▀  Opus 5.5 with medium\neffort · Claude Pro`, LISTED)).toBeNull();
+  expect(claudeScreenSetting(fixture("claude-effort-2.1.311-set-120.txt"), LISTED)).toBeNull();
+});
+
