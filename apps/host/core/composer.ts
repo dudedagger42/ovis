@@ -47,6 +47,7 @@ import { type GrokBeforeSend, grokEcho, grokQueue, sendGrokQueuedNow } from "./g
 import { withFinalConfirm } from "./target-guard.ts";
 import { codexInputRow, drawsColour, inputRowState, POWERLINE_WORKING_RULE, readsTypedDraft, screenFromAnsi, type ScreenCell, typedDraft } from "../../../packages/protocol/input-row.ts";
 import { openCodeEditor } from "../../../packages/protocol/opencode-input.ts";
+import { findLastIndex } from "../dialogs/shared.ts";
 
 const CLAUDE_INPUT_DRAFT_MESSAGE = "Claude Code's input box is not empty (a draft, bash mode, or a box that could not be read); send or clear it in the terminal, then send this message";
 
@@ -331,8 +332,8 @@ const squash = (text: string): string => text.replace(/\s+/g, "");
  * the footer, which is the last block of rows and stands under a blank one. null where no footer can be told apart.
  * A composer too tall to show the whole draft reads as a part of it.
  */
-function codexBoxText(rows: readonly string[]): string | null {
-  const at = rows.findLastIndex((text) => /^[›»](?: |$)/.test(text) && !/^[›»] \d+\./.test(text));
+function codexBoxText(rows: string[]): string | null {
+  const at = findLastIndex(rows, (text) => /^[›»](?: |$)/.test(text) && !/^[›»] \d+\./.test(text));
   let end = rows.length;
   while (end > at && rows[end - 1] === "") end--;
   while (end > at && rows[end - 1] !== "") end--;
@@ -357,7 +358,7 @@ export async function codexBoxHolds(paneId: string, message: string): Promise<"m
   if (shown === null) return "other";
   if (shown === squash(message)) return "mine";
   const pasted = /^\[PastedContent(\d+)chars\](?:#\d+)?$/.exec(shown);
-  return pasted !== null && Math.abs(Number(pasted[1]) - [...message].length) <= CODEX_PASTE_COUNT_SLACK ? "mine" : "other";
+  return pasted !== null && Math.abs(Number(pasted[1]) - Array.from(message).length) <= CODEX_PASTE_COUNT_SLACK ? "mine" : "other";
 }
 
 const AGENT_BOX_READS = 3;
