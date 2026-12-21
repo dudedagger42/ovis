@@ -30,7 +30,7 @@ import { omoHoldsNow } from "../agents/omo/omo.ts";
 import { isPiProcess } from "../agents/pi/pi.ts";
 import { processAgent } from "../../../packages/hc/agent-identity.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeWrappedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, withoutIdePill, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeBoxSpells, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeWrappedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, withoutIdePill, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -530,17 +530,34 @@ const rowEndTrimmed = (pasted: string): string | undefined => {
 };
 
 /**
- * Whether Claude Code's input box holds exactly `message`, whatever the whitespace between its words and however the box
- * wrapped it: typed there, pasted by an earlier send, or Claude's own suggestion of it (Enter takes that too). A paste
- * placeholder, bash mode, a clipped box and any other or longer text are false.
+ * Whether the words in Claude Code's input box are exactly `message`'s: typed there, or pasted by an earlier send. Runs
+ * of whitespace count as one space, and a row break as a space, as the box shows them; a word Claude's margin broke
+ * across rows is read by claudeBoxSpells, which knows its wraps. Words joined or split ("foo bar" for "foobar"), a
+ * paste placeholder, bash mode, a clipped box and any other or longer text are false. The plain read alone cannot tell
+ * Claude's grey suggestion: callers also require claudeInputDraft of a coloured read.
  */
 export function claudeBoxHoldsMessage(live: string, message: string): boolean {
-  const bare = (text: string): string => text.replace(/[\s\u00a0]+/gu, "");
+  const words = (text: string): string => text.replace(/[\s\u00a0]+/gu, " ").trim();
   const box = claudeInputBoxContent(live);
-  if (box === null || !box.startsWith("❯") || bare(message) === "") return false;
+  if (box === null || !box.startsWith("❯") || words(message) === "") return false;
   const shown = withoutIdePill(box.slice(1));
-  return !foldedPlaceholder(shown, true) && bare(shown) === bare(message);
+  if (foldedPlaceholder(shown, true)) return false;
+  return words(shown) === words(message) || claudeBoxSpells(live, message);
 }
+
+/** The box holds `message`'s words as the user's own: a draft in a read whose colours were verified, never a grey suggestion. */
+const claudeBoxHoldsUsers = (live: string, colors: string | null, message: string): boolean =>
+  colors !== null && claudeInputDraft(live, colors) && claudeBoxHoldsMessage(live, message);
+
+/**
+ * Whether a message may go by Enter alone over text already in Claude Code's box. A command would go with no record of
+ * it (prepareCommandSend comes later), and a trailing `@file` typed there may have its suggestions open, where Enter
+ * picks the file (closeMention); the text read drops the space that would have closed them.
+ */
+const enterAloneSends = (pane: HerdrPane | null | undefined, message: string): boolean => {
+  const trimmed = message.trim();
+  return !trimmed.startsWith("/") && closeMention(trimmed) === trimmed && !(pane && prepareCommandSend(pane, message));
+};
 
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
   const [before, colors] = await claudeBoxReads(paneId);
@@ -557,7 +574,7 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
       || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return false;
   if (requireBox && !await visibleClaudePrompt(paneId, screen)) return false;
   const draft = claudeInputDraft(screen, colors);
-  if (expected && "same" in expected) return claudeBoxHoldsMessage(screen, expected.same);
+  if (expected && "same" in expected) return claudeBoxHoldsUsers(screen, colors, expected.same);
   if (expected && "clear" in expected) return claudeClearableDraft(screen, colors) === expected.clear;
   if (expected && "restored" in expected) return draft && colors !== null && claudeDraftRows(screen) === expected.restored;
   if (expected && "box" in expected) return draft && claudeDraftRows(screen) === expected.box;
@@ -873,11 +890,11 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           noteSubmitted(paneId, pasted, undefined, sentAt);
           return;
         }
-        if (claude && !sendAnyway && clearDraft === undefined && target) {
+        if (claude && !sendAnyway && clearDraft === undefined && target && enterAloneSends(pane, text)) {
           // The terminal box already holds exactly this message (a paste an earlier send left, or text typed there): submit
           // it with Enter, never type it twice and never warn about it. Anything else in the box falls through to the
           // refusal below.
-          if (claudeBoxHoldsMessage((await claudeBoxReads(paneId))[0], text)) {
+          if (claudeBoxHoldsUsers(...await claudeBoxReads(paneId), text)) {
             inTime();
             const holds = () => claudeInputReady(paneId, attachments.get(paneId)?.cols, { same: text });
             if (await holds()) {

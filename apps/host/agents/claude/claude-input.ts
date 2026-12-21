@@ -405,16 +405,26 @@ export function claudeInputBoxText(live: string): string {
  * edited words — and a box that is no known draft, unverified colors or nothing sent answer null.
  */
 export function claudeRestoredDraft(live: string, colors: string | null, sent: string | null, forWrite = false): string | null {
-  if (sent === null || sent.trim() === "" || colors === null || !claudeInputDraft(live, colors)) return null;
+  if (sent === null || colors === null || !claudeInputDraft(live, colors)) return null;
+  return claudeBoxSpells(live, sent, forWrite) ? sent : null;
+}
+
+/**
+ * Whether the plain rows of Claude Code's live box spell `sent` (claudeRestoredDraft without its colour check). `forWrite`
+ * reads only the wraps Claude's margin forced. The plain read cannot tell Claude's grey suggestion from typed words:
+ * callers also require claudeInputDraft of a coloured read.
+ */
+export function claudeBoxSpells(live: string, sent: string, forWrite = true): boolean {
+  if (sent.trim() === "") return false;
   const box = claudeInputBox(live);
-  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯")) return null;
-  if (foldedPlaceholder(box.plain.join("\n"))) return null;
+  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯")) return false;
+  if (foldedPlaceholder(box.plain.join("\n"))) return false;
   const rows = box.raw.map((raw, index) => {
     const row = boxRowText(raw);
     return (index === 0 ? withoutIdePill(row.slice(1)).replace(/^[ \u00a0]/, "") : row).replace(/\u00a0/g, " ");
   });
   // At a write only a wrap Claude's margin forced is one; a copy Claude put back may have been laid out at another width.
-  return rowsSpell(rows, box.plain.map(displayWidth), box.width, sent.replace(/\u00a0/g, " "), !forWrite) ? sent : null;
+  return rowsSpell(rows, box.plain.map(displayWidth), box.width, sent.replace(/\u00a0/g, " "), !forWrite);
 }
 
 /**

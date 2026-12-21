@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { claudeRestoredDraft, claudeSendAnywayMatches, claudeWrappedPasteMatches } from "./claude-input.ts";
+import { claudeInputDraft, claudeRestoredDraft, claudeSendAnywayMatches, claudeWrappedPasteMatches } from "./claude-input.ts";
 
 // Claude Code 2.1.351 as herdr reads it: typed rows start `❯` and a no-break space, continuation rows two spaces, and
 // no row reaches past two columns inside the rule. herdr's text read drops the spaces that end a row.
@@ -115,5 +115,23 @@ describe("a box that already holds exactly the chat message", () => {
     expect(holds(typed("[Pasted text #1 +3 lines]"), "[Pasted text #1 +3 lines]")).toBe(false);
     expect(holds(typed(""), "hello")).toBe(false);
     expect(holds(typed("hello"), "  ")).toBe(false);
+  });
+});
+
+describe("a box that holds the chat message's words, and no other", () => {
+  test("words joined or split are other words: \"foo bar\" is not \"foobar\"", () => {
+    expect(claudeBoxHoldsMessage(plain(typed("foo bar")), "foobar")).toBe(false);
+    expect(claudeBoxHoldsMessage(plain(typed("foobar")), "foo bar")).toBe(false);
+    expect(claudeBoxHoldsMessage(plain(typed("foo bar")), "foo  bar")).toBe(true);
+  });
+  test("a word Claude's margin broke across rows is still the one word", () => {
+    const word = "x".repeat(30);
+    expect(claudeBoxHoldsMessage(plain(typed(word.slice(0, 26), word.slice(26))), word)).toBe(true);
+  });
+  test("Claude's grey suggestion of the same words is no draft in a coloured read", () => {
+    const grey = colored("❯ \u001b[7mf\u001b[0m\u001b[2moo bar\u001b[0m");
+    expect(claudeBoxHoldsMessage(plain(grey), "foo bar")).toBe(true);
+    expect(claudeInputDraft(plain(grey), grey)).toBe(false);
+    expect(claudeInputDraft(plain(typed("foo bar")), typed("foo bar"))).toBe(true);
   });
 });
