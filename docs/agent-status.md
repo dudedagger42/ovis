@@ -136,19 +136,10 @@ without a more specific rule keeps the runtime's status, including `unknown`.
 | [Command Code](../apps/host/approvals/cmd.ts) | Its extension can announce the beginning and end of a run. The queue still waits for terminal readiness. |
 | [OmO, GJC and Letta](../apps/host/agents/common/line-status.ts) | Each supplies its own reducer and discovery rules. A changed roster invalidates unfinished discovery. The hub tracks provider aliases and background work separately. Letta can also signal a pending approval in its title. |
 | [Antigravity](../apps/host/agents/agy/agy-status.ts) | While the runtime reports work, the live footer can prove that the prompt has returned. A submission invalidates earlier samples. Failed or ambiguous samples fall back to the runtime. |
-| [Prompt cards](../apps/host/panes/card-waits.ts) | A verified on-screen question can show as blocked while the agent reports work. An answer belongs to one asking and one occupant. |
+| [Prompt cards](../apps/host/panes/card-waits.ts) | A verified on-screen question can show as blocked during work or an unknown status. On herdr, the extra check covers Codex and Claude only. An answer belongs to one asking and one occupant. |
 | [OpenCode input](../packages/protocol/opencode-input.ts) | A resting agent can have a draft in its terminal. The live frame identifies a draft even when the viewport is scrolled or a different part of the screen is repainting. |
 | [Background tasks](../apps/host/panes/background-wait.ts) | A running count and a wait on the current turn are separate facts. In the [task registry](../packages/protocol/task-agents.ts), Antigravity, Grok and Pi can hold a finish. Kimi and Muse supply a count only. |
 | [Plans and context](../apps/host/panes/session-plan.ts) | Both the terminal and selection must match. A lookup that returns after a switch or close cannot replace a newer plan. |
-| [FAP](../apps/web/src/lib/fap/useFapThread.ts) | An opt-in thread has its own event sequence and turn IDs. A late end retires only the ended turn's requests. A late response cannot clear a replacement question with the same ID. |
-
-The [FAP event log](https://github.com/sisyphuslabs/fap/blob/2b7c5e74772d26a0bc75677ec998aa243874b28b/docs/protocol/events.mdx#L229-L238)
-assigns increasing sequence numbers across event kinds. Gaps are valid. The
-[cursor](https://github.com/sisyphuslabs/fap/blob/2b7c5e74772d26a0bc75677ec998aa243874b28b/docs/protocol/events.mdx#L364-L377)
-precedes the first event a subscriber should apply. Vocabulary 2 includes the
-`turn_started` and `turn_ended` lifecycle events. A state summary from another turn
-cannot replace the active ID. Only the [running turn](https://github.com/sisyphuslabs/fap-drivers/blob/a0773849d78db2f6fbf7f8a40df985afed7bef61/scripts/src/core/requests/request-log.ts#L41-L62)
-can accept answers.
 
 ## Updating the contract
 

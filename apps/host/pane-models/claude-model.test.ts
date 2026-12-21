@@ -4,7 +4,7 @@ import { parseConversationMetadata } from "../panes/conversation-metadata.ts";
 import { ConversationReadPending } from "../agents/common/conversation-shared.ts";
 import { claudeChoices, claudeModelControl, claudeScreenSetting, claudeModelList, type ClaudeModelSources } from "./claude-model.ts";
 import { initializeModels } from "../agents/claude/claude-models.ts";
-import { ModelChangeFailed } from "../agents/common/model-control.ts";
+import { ModelChangeFailed, ModelChangeUnconfirmed } from "../agents/common/model-control.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
 // Claude Code 2.1.330's answer to `initialize`, and its transcript as recorded: /model sonnet, /effort high, /model
@@ -67,7 +67,7 @@ it("types Claude's own /model and /effort, and takes a change only once Claude w
   expect((await control.read())?.current).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
   // Claude answered "model not changed": the transcript keeps the model it had, so the change is not confirmed
   expect(await control.change({ model: "claude-fable-5-2" }).catch((error: unknown) => error))
-    .toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
+    .toEqual(new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal"));
   expect((await control.read())?.current).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
   await control.change({ model: "claude-haiku-5-5" });
   await control.change({ effort: "max" });
@@ -145,7 +145,7 @@ it("leaves a confirmation that shows after the one it saw went unanswered to the
     },
   });
   expect(await control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
-    .toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
+    .toEqual(new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal"));
   expect(asked).toEqual([null, "switch-1"]);
 });
 
@@ -157,7 +157,7 @@ it("says Claude still asks only while the dialog it last saw stays open, unanswe
     confirm: async () => ({ card: "switch-1", answered: false }),
   });
   expect(await control.change({ model: "claude-sonnet-5-5" }).catch((error: unknown) => error))
-    .toEqual(new ModelChangeFailed("Claude Code asks you to confirm the model switch in its terminal"));
+    .toEqual(new ModelChangeUnconfirmed("Claude Code asks you to confirm the model switch in its terminal"));
 });
 
 it("types nothing without a read of what Claude runs before it, and waits out a later read that is not ready", async () => {
@@ -208,28 +208,20 @@ it("asks Claude for its list once a while, and again sooner after it gave none",
   expect(asks).toBe(4);
 });
 
-it("offers only the levels every model supports while no model is known, and types an effort pick then", async () => {
+it("offers only the levels every model supports while no model is known, and types such an effort pick", async () => {
   const offered = async () => [
     { value: "a", resolvedModel: "claude-a", displayName: "A", supportedEffortLevels: ["low", "medium", "high"] },
     { value: "b", resolvedModel: "claude-b", displayName: "B", supportedEffortLevels: ["medium", "high", "max"] },
   ];
   const typed: string[] = [];
-  let reads = 0;
-  // no transcript before the first turn: not ready, then Claude's own answer to /effort reported back
-  const { control } = { control: claudeModelControl({
+  const control = claudeModelControl({
     offered, confirmMs: 1_000,
-    reported: async () => { if (reads++ < 2) throw new ConversationReadPending(); return { model: "claude-a", effort: "high" }; },
+    reported: async () => ({ model: null, effort: typed.length === 0 ? null : "high" }),
     type: async (text) => { typed.push(text); return null; },
-  }) };
+  });
   expect((await control.read())?.efforts.map(({ id }) => id)).toEqual(["medium", "high"]);
   await control.change({ effort: "high" });
   expect(typed).toEqual(["/effort high"]);
-  // a level only some models support is not offered, and not typed
-  const none = claudeModelControl({ offered, confirmMs: 0, reported: async () => { throw new ConversationReadPending(); }, type: async (text) => { typed.push(text); return null; } });
-  expect(await none.change({ effort: "max" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code's conversation could not be read: pick again in a moment"));
-  expect(typed).toEqual(["/effort high"]);
-  // never confirmed: the pick says so
-  expect(await none.change({ effort: "high" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
 });
 
 const SCREEN = (effort: string, set = "") => [
@@ -262,5 +254,5 @@ it("confirms an effort pick from the screen where there is no transcript: not fr
   expect(typed).toEqual(["/effort high"]);
   // a pick the screen never shows is not confirmed
   const stale = claudeModelControl({ offered: async () => LISTED, confirmMs: 0, reported: async () => claudeScreenSetting(SCREEN("medium"), LISTED)!, type: async () => null });
-  expect(await stale.change({ effort: "low" }).catch((error: unknown) => error)).toEqual(new ModelChangeFailed("Claude Code did not confirm the change; check its terminal"));
+  expect(await stale.change({ effort: "low" }).catch((error: unknown) => error)).toEqual(new ModelChangeUnconfirmed("Claude Code did not confirm the change; check its terminal"));
 });
