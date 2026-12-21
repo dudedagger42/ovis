@@ -30,7 +30,7 @@ import { omoHoldsNow } from "../agents/omo/omo.ts";
 import { isPiProcess } from "../agents/pi/pi.ts";
 import { processAgent } from "../../../packages/hc/agent-identity.ts";
 import { processEnviron } from "../platform/process-env.ts";
-import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeWrappedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
+import { CLAUDE_CLEAR_INPUT_KEYS, claudeBoxRows, claudeClearableDraft, claudeDraftRows, claudeFoldedPasteMatches, claudeWrappedPasteMatches, claudeInputBoxContent, claudeInputDraft, isClaudeHeld, foldedPlaceholder, claudeInputEmpty, withoutIdePill, claudeRestoredDraft, claudeRewindOpen, claudeSendAnywayBox, claudeSendAnywayMatches, historyEndShowsLive, sameAnsiBottom, samePlainBottom, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { hermesInputDraft } from "../agents/hermes/hermes-input.ts";
 import { bindCommandProcess, heldCandidate, lastChatSubmitted, noteCommandEvidence, noteSubmitted, prepareCommandSend } from "../panes/command-sends.ts";
 import { codexQuestionsCollapsed, parseInteractivePrompt } from "../panes/prompt-read.ts";
@@ -508,13 +508,26 @@ async function claudeInputFault(pane: HerdrPane): Promise<HerdrError | undefined
 }
 
 /** `withheld`: the paste must still be there, as Send it and Take it back require; an empty box is not ready for them */
-type ClaudeInput = { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; withheld?: true };
+type ClaudeInput = { same: string } | { restored: string } | { box: string } | { clear: string } | { pasted: string; over?: string | null | undefined; withheld?: true };
 
 /** Whitespace that ends a paste is cut from the row that shows it: hc's text read drops it at the row's end. */
 const rowEndTrimmed = (pasted: string): string | undefined => {
   const trimmed = pasted.trimEnd();
   return trimmed === pasted ? undefined : trimmed;
 };
+
+/**
+ * Whether Claude Code's input box holds exactly `message`, whatever the whitespace between its words and however the box
+ * wrapped it: typed there, pasted by an earlier send, or Claude's own suggestion of it (Enter takes that too). A paste
+ * placeholder, bash mode, a clipped box and any other or longer text are false.
+ */
+export function claudeBoxHoldsMessage(live: string, message: string): boolean {
+  const bare = (text: string): string => text.replace(/[\s\u00a0]+/gu, "");
+  const box = claudeInputBoxContent(live);
+  if (box === null || !box.startsWith("❯") || bare(message) === "") return false;
+  const shown = withoutIdePill(box.slice(1));
+  return !foldedPlaceholder(shown, true) && bare(shown) === bare(message);
+}
 
 export async function claudeInputReady(paneId: string, cols: number | undefined, expected?: ClaudeInput, requireBox = false): Promise<boolean> {
   const [before, colors] = await claudeBoxReads(paneId);
@@ -531,6 +544,7 @@ export async function claudeInputReady(paneId: string, cols: number | undefined,
       || (trimmedPasted !== undefined && claudeClearableDraft(screen, colors) === trimmedPasted)))) return false;
   if (requireBox && !await visibleClaudePrompt(paneId, screen)) return false;
   const draft = claudeInputDraft(screen, colors);
+  if (expected && "same" in expected) return claudeBoxHoldsMessage(screen, expected.same);
   if (expected && "clear" in expected) return claudeClearableDraft(screen, colors) === expected.clear;
   if (expected && "restored" in expected) return draft && colors !== null && claudeDraftRows(screen) === expected.restored;
   if (expected && "box" in expected) return draft && claudeDraftRows(screen) === expected.box;
@@ -845,6 +859,22 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           await inputController.sendKeys(enter.writer, paneId, ["Enter"], { confirm: enter.confirm, guard: () => target.current() && mayType() });
           noteSubmitted(paneId, pasted, undefined, sentAt);
           return;
+        }
+        if (claude && !sendAnyway && clearDraft === undefined && target) {
+          // The terminal box already holds exactly this message (a paste an earlier send left, or text typed there): submit
+          // it with Enter, never type it twice and never warn about it. Anything else in the box falls through to the
+          // refusal below.
+          if (claudeBoxHoldsMessage((await claudeBoxReads(paneId))[0], text)) {
+            inTime();
+            const holds = () => claudeInputReady(paneId, attachments.get(paneId)?.cols, { same: text });
+            if (await holds()) {
+              const enter = withFinalConfirm(activeWriter, () => target.confirm(holds).catch(() => false));
+              const sentAt = Date.now();
+              await inputController.sendKeys(enter.writer, paneId, ["Enter"], { confirm: enter.confirm, guard: () => target.current() && mayType() });
+              noteSubmitted(paneId, text, undefined, sentAt);
+              return;
+            }
+          }
         }
         if (claude && !sendAnyway) {
           if (clearDraft === undefined) {

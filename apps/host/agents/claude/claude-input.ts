@@ -16,7 +16,7 @@ const CLAUDE_TIP_RE = /^Try "/;
  */
 const CLAUDE_IDE_PILL_RE = /^[ \u00a0]?\[⧉ [^\]\n]+\] ?/;
 
-const withoutIdePill = (afterPrompt: string): string => afterPrompt.replace(CLAUDE_IDE_PILL_RE, " ");
+export const withoutIdePill = (afterPrompt: string): string => afterPrompt.replace(CLAUDE_IDE_PILL_RE, " ");
 
 function idePillChars(afterPrompt: string): number {
   const match = CLAUDE_IDE_PILL_RE.exec(afterPrompt);

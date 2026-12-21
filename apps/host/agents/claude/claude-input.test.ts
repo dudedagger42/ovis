@@ -100,3 +100,20 @@ describe("the pasted text read back from Claude's box", () => {
     expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  b"), `! echo ${"가".repeat(10)}`, "b")).toBe(false);
   });
 });
+
+import { claudeBoxHoldsMessage } from "../../core/composer.ts";
+
+describe("a box that already holds exactly the chat message", () => {
+  const holds = (screen: string, message: string) => claudeBoxHoldsMessage(plain(screen), message);
+  test("matches the same words, across a wrap and uneven whitespace", () => {
+    expect(holds(typed("i have an idea too, lets split this"), "i have an idea too, lets split this")).toBe(true);
+    expect(holds(typed("one two three four five", "six"), "one two  three four five six\n")).toBe(true);
+  });
+  test("refuses other, longer or shorter text, placeholders and an empty box", () => {
+    expect(holds(typed("i have an idea too"), "i have an idea too, lets split this")).toBe(false);
+    expect(holds(typed("i have an idea too, lets split this into two"), "i have an idea too, lets split this")).toBe(false);
+    expect(holds(typed("[Pasted text #1 +3 lines]"), "[Pasted text #1 +3 lines]")).toBe(false);
+    expect(holds(typed(""), "hello")).toBe(false);
+    expect(holds(typed("hello"), "  ")).toBe(false);
+  });
+});
