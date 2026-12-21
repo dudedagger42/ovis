@@ -217,8 +217,8 @@ export function Composer({
   const kind = labelledAgent(agent);
   const usagePc = useUsagePc();
   const usageMachines = useUsageMachines();
-  const usageEnabled = settings.showUsage && !mobile && matchesUsageSource(settings.usageSource, machineId, usagePc, usageMachines) && planForPane(kind, metadata?.provider) !== null;
-  const usageMeter = useComposerUsage(usageEnabled, kind, metadata?.provider, settings, resolvedLanguage, machineId !== LOCAL_MACHINE, metadata?.usage_key);
+  const usageEnabled = settings.showUsage && (!mobile || metadata?.usage_key !== undefined) && matchesUsageSource(settings.usageSource, machineId, usagePc, usageMachines) && planForPane(kind, metadata?.provider) !== null;
+  const usageMeter = useComposerUsage(usageEnabled, kind, metadata?.provider, settings, resolvedLanguage, machineId !== LOCAL_MACHINE, metadata?.usage_key, !mobile);
   const { usage, usageCaption } = usageMeter;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const measurementRef = useRef<HTMLTextAreaElement | null>(null);

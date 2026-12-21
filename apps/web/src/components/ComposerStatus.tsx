@@ -24,23 +24,29 @@ import { modelMakerMark, pillModel } from "../lib/modelName.ts";
 import type { usePaneModel } from "../lib/usePaneModel.ts";
 import { cn } from "./ui/cn.ts";
 
-/** The plan meter of the pane's agent, read again when a window it shows resets. */
-export function useComposerUsage(usageEnabled: boolean, kind: string | null, provider: string | undefined, settings: Settings, resolvedLanguage: string, remotePane = false, usageKey?: string) {
+/**
+ * The plan meter of the pane's agent, read again when a window it shows resets. Without `meterShown` (a phone) no
+ * meter is drawn and only the account is told.
+ */
+export function useComposerUsage(usageEnabled: boolean, kind: string | null, provider: string | undefined, settings: Settings, resolvedLanguage: string, remotePane = false, usageKey?: string, meterShown = true) {
   const t = useT();
   const { report: usageReport, sourceStatus } = useUsage(usageEnabled, settings.usageSource);
   const remoteSource = sourceStatus?.kind === "remote";
   const suppressedLocalFallback = remotePane && (sourceStatus.kind === "fallback" || sourceStatus.kind === "local");
   const [usageNow, setUsageNow] = useState(() => Date.now());
-  const usage = useMemo(
+  const read = useMemo(
     () => usageEnabled && !suppressedLocalFallback && usageReport !== null ? composerUsage(usageReport.providers, kind, remoteSource ? [] : settings.usageOrder, remoteSource ? [] : settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow, usageKey) : undefined,
     [usageEnabled, suppressedLocalFallback, usageReport, kind, remoteSource, settings.usageOrder, settings.usageHidden, provider, settings.usageSort, settings.usageGlance, usageNow, usageKey],
   );
+  const usage = meterShown ? read : undefined;
   // the Claude account a pane is signed in as, for the model panel: only where it is named and more than one is signed in
   const usageAccount = useMemo(() => {
-    if (!usageKey || usage === undefined || usage.id !== "claude" || !usage.account || usageReport === null) return null;
-    const signedIn = visibleUsageAccounts(usageReport.providers, [], [], "manual", settings.usageGlance, usageNow).accounts.filter((entry) => entry.id === "claude");
-    return signedIn.length > 1 ? usage.account : null;
-  }, [usageKey, usage, usageReport, settings.usageGlance, usageNow]);
+    if (!usageKey || read === undefined || read.id !== "claude" || !read.account || usageReport === null) return null;
+    // an account a harness's record alone knows is not a sign-in
+    const accounts = usageReport.providers.filter((entry) => entry.recorded?.signed_in !== false);
+    const signedIn = visibleUsageAccounts(accounts, [], [], "manual", settings.usageGlance, usageNow).accounts.filter((entry) => entry.id === "claude");
+    return signedIn.length > 1 ? read.account : null;
+  }, [usageKey, read, usageReport, settings.usageGlance, usageNow]);
   const usageWindows = useMemo(() => (usage === undefined ? [] : statusWindows(usage)), [usage]);
   const resetSourceWindows = useMemo(() => {
     if (!usageEnabled || usageReport === null) return [];
