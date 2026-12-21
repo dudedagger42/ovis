@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { fetchPaneConversation, peekPaneConversation, restorePaneConversation } from "./api.ts";
-import { loadStoredConversation, resetConversationStore, setStoreClock, storeConversationAnswer, STORED_PANES_KEPT, STORE_WRITE_MS } from "./conversationStore.ts";
-import { observePaneSessions, paneKey, paneSessionEvents, sessionNow } from "./liveSessions.ts";
+import { fetchPaneConversation, paneSessionsMoving, peekPaneConversation, restorePaneConversation } from "./api.ts";
+import { accountSessionChanged, setSessionReader, clearRefreshing, isRefreshing, leavePane, loadStoredConversation, markReadFailed, markRefreshing, purgeConversationStore, resetConversationStore, setStoreClock, setStoreOpenMs, storeConversationAnswer, STORED_PANES_KEPT, STORE_WRITE_MS } from "./conversationStore.ts";
+import { observePaneSessions, paneKey, paneScopesMoving, settledSession, paneSessionEvents, sessionNow } from "./liveSessions.ts";
 import { conversationUrl } from "../../../../packages/sdk/session-requests.ts";
 import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
 
@@ -32,7 +32,7 @@ function fakeIndexedDb(): { stores: Map<string, Map<string, unknown>> } {
   };
   (globalThis as unknown as { indexedDB: unknown }).indexedDB = { open: () => {
     const made = {} as { result: unknown; onupgradeneeded?: () => void; onsuccess?: () => void };
-    made.result = { ...database, createObjectStore: (name: string) => { if (!stores.has(name)) stores.set(name, new Map()); } };
+    made.result = { ...database, close: () => undefined, createObjectStore: (name: string) => { if (!stores.has(name)) stores.set(name, new Map()); } };
     setTimeout(() => { made.onupgradeneeded?.(); made.onsuccess?.(); }, 0);
     return made;
   } };
@@ -106,5 +106,94 @@ describe("stored conversations", () => {
     resetConversationStore();
     observe("life2", ["rp2", "s1"]);
     expect(await restorePaneConversation("rp2", "local", 10)).toBeUndefined();
+  });
+});
+
+describe("refreshing, purging and a store that does not answer", () => {
+  it("clears Refreshing when the pane is left, its first read fails, or a live page lands, and a late restore after a failure does not mark", () => {
+    markRefreshing("m\u0000a"); expect(isRefreshing("m\u0000a")).toBe(true);
+    leavePane("m\u0000a"); expect(isRefreshing("m\u0000a")).toBe(false);
+    markRefreshing("m\u0000a"); markReadFailed("m\u0000a"); expect(isRefreshing("m\u0000a")).toBe(false);
+    markRefreshing("m\u0000a"); expect(isRefreshing("m\u0000a")).toBe(false); // the restore that lands after the failure
+    clearRefreshing("m\u0000a");
+    markRefreshing("m\u0000a"); expect(isRefreshing("m\u0000a")).toBe(true);
+    clearRefreshing("m\u0000a"); expect(isRefreshing("m\u0000a")).toBe(false);
+  });
+
+  it("forgets a stored page when the host says its history changed (409)", async () => {
+    fakeIndexedDb();
+    observe("life1", ["gone", "s1"]);
+    const url = conversationUrl("gone", "local", { prompts: 10 });
+    storeConversationAnswer({ url, pane: paneKey("gone", "local"), session: sessionNow(paneKey("gone", "local"))!, etag: "\"h1\"", body: body("h1"), bytes: 10 });
+    await new Promise((done) => setTimeout(done, 20));
+    globalThis.fetch = (() => Promise.resolve(Response.json({ error: { code: "history_changed", message: "x" } }, { status: 409 }))) as unknown as typeof fetch;
+    await fetchPaneConversation("gone", "local", { prompts: 10, history_id: "h1" }).catch(() => undefined);
+    await new Promise((done) => setTimeout(done, 30));
+    resetConversationStore();
+    expect(await loadStoredConversation(url, sessionNow(paneKey("gone", "local")))).toBeUndefined();
+  });
+
+  it("purges every stored page and queued write on sign-out", async () => {
+    const { stores } = fakeIndexedDb();
+    let deleted = false;
+    const real = (globalThis as unknown as { indexedDB: Record<string, unknown> }).indexedDB;
+    real.deleteDatabase = () => { deleted = true; stores.clear(); return {}; };
+    storeConversationAnswer(entry("p9", "s"));
+    await new Promise((done) => setTimeout(done, 20));
+    purgeConversationStore();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(deleted).toBe(true);
+    expect(await loadStoredConversation("local/p9", "s")).toBeUndefined();
+  });
+
+  it("gives up on an open that never answers and drops what was waiting", async () => {
+    (globalThis as unknown as { indexedDB: unknown }).indexedDB = { open: () => ({}) };
+    setStoreOpenMs(30);
+    try {
+      storeConversationAnswer(entry("hung", "s"));
+      expect(await loadStoredConversation("local/other", "s")).toBeUndefined();
+    } finally { setStoreOpenMs(2000); }
+  });
+
+  it("labels a cached page shown while any pane is moving, pane-exited included", () => {
+    observe("life1", ["mv", "s1"]);
+    expect(paneScopesMoving("local")).toBeUndefined();
+    paneSessionsMoving("local");
+    expect(paneScopesMoving("local")).toBeDefined();
+    expect(settledSession(paneKey("mv", "local"))).toContain("life1");
+  });
+
+  it("a write in flight at sign-out cannot bring the store back: the database goes and later writes are refused", async () => {
+    const { stores } = fakeIndexedDb();
+    let deleted = 0;
+    const real = (globalThis as unknown as { indexedDB: Record<string, unknown> }).indexedDB;
+    real.deleteDatabase = () => { deleted++; stores.clear(); return {}; };
+    storeConversationAnswer(entry("inflight", "s"));
+    purgeConversationStore(); // before the queued write has opened the database
+    storeConversationAnswer(entry("late", "s"));
+    await new Promise((done) => setTimeout(done, 40));
+    expect(deleted).toBe(1);
+    expect(stores.get("answers")?.size ?? 0).toBe(0);
+    expect(await loadStoredConversation("local/late", "s")).toBeUndefined();
+  });
+
+  it("stays purged through the session writes of a sign-out or an account deletion, and a real sign-in lifts it", async () => {
+    fakeIndexedDb();
+    let session: { account: string; sign_in_id: string } | undefined = { account: "a", sign_in_id: "one" };
+    setSessionReader(async () => session);
+    purgeConversationStore();
+    await new Promise((done) => setTimeout(done, 10));
+    // a sign-out's session write while the old sign-in is still stored, then the cleared record
+    await accountSessionChanged();
+    storeConversationAnswer(entry("after1", "s"));
+    expect(await loadStoredConversation("local/after1", "s")).toBeUndefined();
+    session = undefined;
+    await accountSessionChanged(); // deletion: nothing signed in
+    storeConversationAnswer(entry("after2", "s"));
+    expect(await loadStoredConversation("local/after2", "s")).toBeUndefined();
+    session = { account: "b", sign_in_id: "two" };
+    await accountSessionChanged();
+    storeConversationAnswer(entry("after3", "s"));
+    expect((await loadStoredConversation("local/after3", "s"))?.pane).toBe("after3");
   });
 });

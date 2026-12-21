@@ -7,3 +7,7 @@
 - A cached conversation now survives a `session-changed` frame: any tab opened or closed on the PC
   no longer drops every pane's cached page; only the pane's own session or herdr lifetime changing
   does.
+- The stored conversations are erased on sign-out, sign-out of every device and account deletion;
+  a stuck "Refreshing…" clears on a failed read, a pane change or a lost connection; a page shown
+  while the PC's panes are moving is labelled; a browser that never opens the store costs only the
+  warm start.

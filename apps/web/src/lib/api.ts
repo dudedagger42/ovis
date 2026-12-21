@@ -1,5 +1,5 @@
 import { beginSessionMove, currentCodexTarget, namesSession, paneKey, sessionNow, settledSession } from "./liveSessions.ts";
-import { forgetStoredPane, loadStoredConversation, storeConversationAnswer } from "./conversationStore.ts";
+import { forgetStoredPane, loadStoredConversation, onConversationPurge, storeConversationAnswer } from "./conversationStore.ts";
 import type { SeenFinish, SeenPresentation } from "../../../../packages/protocol/seen.ts";
 import { resumeConnectionTraces } from "./connectionTrace.ts";
 import type { SystemReport } from "../../../../packages/protocol/system.ts";
@@ -224,6 +224,7 @@ export function peekPaneConversation(paneId: string, machineId = "local", prompt
 /** How long a read waits for the stored copy of its page: the disk answers in a few ms, a stuck one costs only the warm start. */
 export const STORED_READ_WAIT_MS = 120;
 const restoring = new Map<string, Promise<ConversationAnswer | undefined>>();
+onConversationPurge(() => { conversationAnswers.clear(); restoring.clear(); });
 
 /**
  * Brings a pane's stored newest page (IndexedDB) into the memory cache when the memory has none, so the next read

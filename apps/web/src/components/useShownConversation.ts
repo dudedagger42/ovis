@@ -1,6 +1,7 @@
 import { useLayoutEffect } from "react";
 import { loadChatTimeline, loadedChatTimeline } from "./chatTimelineLoader.ts";
-import { clearRefreshing, markRefreshing } from "../lib/conversationStore.ts";
+import { paneScopesMoving } from "../lib/liveSessions.ts";
+import { clearRefreshing, leavePane, markRefreshing } from "../lib/conversationStore.ts";
 import { createChatRowSlots, growChatRowSlots } from "../lib/chatRows.ts";
 import { reconcileLiveStreamOverlay } from "../lib/conversationStream.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
@@ -88,6 +89,8 @@ export function useShownConversation({
 
   useLayoutEffect(() => {
     shownPane.current = paneId;
+    const leaving = paneStorageId(machineId, paneId);
+    leavePane(leaving);
     stopRestore.current?.();
     const saved = readChatPosition(paneStorageId(machineId, paneId));
     restoring.current = saved?.atEnd === false ? saved : null;
@@ -103,6 +106,8 @@ export function useShownConversation({
     wasConnected.current = connected;
     const cached = peekPaneConversation(paneId, pagePrompts);
     const showCached = (answer: ConversationResponse): void => {
+      // while the PC's panes are moving a cached page may be one a moved pane no longer owns: it shows, labelled
+      if (paneScopesMoving(machineId) !== undefined) markRefreshing(paneStorageId(machineId, paneId));
       history.current = answer.history_id; setHistoryId(answer.history_id);
       showAnswerDetails(answer);
       showAnswer(answer, conversationState(answer, agentSession), [], true);
@@ -120,6 +125,7 @@ export function useShownConversation({
         showCached(stored);
       }).catch(() => undefined);
     }
+    return () => leavePane(leaving);
   }, [paneId, machineId]);
   return { dropOlder, showAnswerDetails, showAnswer };
 }

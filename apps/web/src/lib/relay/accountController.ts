@@ -1,4 +1,5 @@
 import { importPublicKey } from "../../../../../packages/mux/relay-e2ee.ts";
+import { purgeConversationStore } from "../conversationStore.ts";
 import type { RelayOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { dropKnownPcs, keepKnownPcs } from "../account/knownPcs.ts";
 import { myPcs } from "../account/myPcs.ts";
@@ -306,6 +307,7 @@ export function createAccountController(mount: RelayShellMount, view: {
   /** Every sign-in of `session`'s account ends at the service, this device's too: the signed-out page says so. */
   const signedOutEverywhere = async (session: AccountSession): Promise<void> => {
     await account.forSignIn(session).signOutEverywhere();
+    purgeConversationStore();
     for (const serverId of running.values()) cancelEnrollment(serverId);
     invalidate();
     accountView = { kind: "signed-out", error: null, notice: t("Every device was signed out.") };

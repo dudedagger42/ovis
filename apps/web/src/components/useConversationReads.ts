@@ -9,6 +9,7 @@ import { toTranscriptMessages } from "../lib/transcript.ts";
 import { learnFromConversation } from "../lib/tabLabels.ts";
 import { statusEdgeRead } from "../lib/status.ts";
 import { forgetWaitingBaseline, waitingKey } from "../lib/sentWaiting.ts";
+import { markReadFailed } from "../lib/conversationStore.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { PREVIEW_REPLAY_MS } from "../../../../packages/protocol/conversation.ts";
 import { readChatPosition, rememberChatPosition } from "../lib/chatScrollMemory.ts";
@@ -232,6 +233,7 @@ export function useConversationReads({
         const pending = readPendingAnswer(cause) ? readPending.failed(performance.now(), pendingEpoch) : undefined;
         if (pending === null) return;
         newestFailed.current = true;
+        markReadFailed(paneStorageId(machineId, paneId));
         setStale(false);
         setLoaded(true);
         setError(userFailure(cause));

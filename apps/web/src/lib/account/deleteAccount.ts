@@ -4,6 +4,7 @@
  * Nothing is revoked on a PC: its own device list decides who gets in (rule 1), so every pairing,
  * this device's included, stays until it is revoked on that PC, as one made by QR code stays.
  */
+import { purgeConversationStore } from "../conversationStore.ts";
 import { AccountService } from "../../../../../packages/account/service.ts";
 import { sameSignIn } from "../../../../../packages/account/service-wire.ts";
 import type { AccountSession, AccountStore } from "../../../../../packages/account/store.ts";
@@ -16,6 +17,8 @@ export async function deleteAccount(options: {
   service: AccountService; accountStore: AccountStore; session: AccountSession;
 }): Promise<void> {
   await options.service.forSignIn(options.session).deleteAccount();
+  // the stored conversations were this person's
+  purgeConversationStore();
   // a key that cannot be read is never cleared on a guess, and the deletion the service confirmed is finished here all
   // the same (only this sign-in goes)
   const key = await options.accountStore.key().then((held) => held.public_spki, () => null);

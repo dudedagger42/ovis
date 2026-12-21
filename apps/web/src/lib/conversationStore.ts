@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import { ACCOUNT_SIGN_OUT_EVENT } from "../../../../packages/account/service.ts";
+import { ACCOUNT_SESSION_EVENT, indexedAccountStore } from "../../../../packages/account/store.ts";
 import type { ConversationResponse } from "../../../../packages/protocol/protocol.ts";
 
 /**
@@ -29,17 +31,41 @@ const VERSION = 1;
 interface Meta { url: string; pane: string; bytes: number; at: number }
 
 let opened: Promise<IDBDatabase | null> | undefined;
+let database: IDBDatabase | null = null;
+/** Set by a sign-out: nothing is stored or read until the next sign-in (or a reload), so a read in flight cannot reopen a purged store. */
+let purged = false;
+/** The sign-in that ended (when it was still stored at the purge): only another one lifts the purge. */
+let endedSignIn: string | undefined;
+const signInOf = (session: { account?: string; sign_in_id?: string } | undefined): string | undefined => session === undefined ? undefined : `${session.account}\u0000${session.sign_in_id}`;
+let readSession: () => Promise<{ account?: string; sign_in_id?: string } | undefined> = () => indexedAccountStore.get("session") as Promise<{ account?: string; sign_in_id?: string } | undefined>;
+/** For tests. */
+export function setSessionReader(read: typeof readSession): void { readSession = read; }
+const purgeHooks = new Set<() => void>();
+/** The memory cache of api.ts goes with the store on a purge. */
+export function onConversationPurge(hook: () => void): void { purgeHooks.add(hook); }
+/** A browser that never answers the open (a blocked upgrade, a locked profile) costs only the warm start. */
+let openMs = 2000;
+/** For tests. */
+export function setStoreOpenMs(ms: number): void { openMs = ms; }
 
 function open(): Promise<IDBDatabase | null> {
-  opened ??= new Promise((resolve) => {
-    if (typeof indexedDB === "undefined") { resolve(null); return; }
+  opened ??= new Promise<IDBDatabase | null>((resolveOpen) => {
+    let resolve: (value: IDBDatabase | null) => void = resolveOpen;
+    if (typeof indexedDB === "undefined" || purged) { resolve(null); return; }
+    const gaveUp = setTimeout(() => { resolve(null); pending.clear(); }, openMs);
+    const settle = resolve;
+    resolve = (value) => { clearTimeout(gaveUp); if (value !== null) database = value; settle(value); };
     try {
       const request = indexedDB.open(DB_NAME, VERSION);
       request.onupgradeneeded = () => {
         request.result.createObjectStore("answers", { keyPath: "url" });
         request.result.createObjectStore("meta", { keyPath: "url" });
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        // another tab's purge (deleteDatabase) must not wait on this connection
+        request.result.onversionchange = () => { request.result.close(); if (database === request.result) database = null; opened = undefined; };
+        resolve(request.result);
+      };
       request.onerror = () => resolve(null);
       request.onblocked = () => resolve(null);
     } catch { resolve(null); }
@@ -68,7 +94,7 @@ export function setStoreClock(now: () => number): void { clock = now; }
 
 async function write(answers: StoredAnswer[]): Promise<void> {
   const db = await open();
-  if (db === null || answers.length === 0) return;
+  if (db === null || answers.length === 0 || purged) return;
   try {
     const transaction = db.transaction(["answers", "meta"], "readwrite");
     const completed = done(transaction);
@@ -116,6 +142,7 @@ function flushNow(): void {
 
 /** Keeps the latest answer for a URL, written at most once per STORE_WRITE_MS. */
 export function storeConversationAnswer(answer: StoredAnswer): void {
+  if (purged) return;
   pending.set(answer.url, answer);
   const wait = Math.max(0, STORE_WRITE_MS - (clock() - (lastWritten.get(answer.url) ?? 0)));
   if (wait === 0) { flushNow(); return; }
@@ -129,6 +156,7 @@ if (typeof document !== "undefined") {
 
 /** The stored answer for a URL when it was made under this session, else nothing (and a stale one is dropped). */
 export async function loadStoredConversation(url: string, session: string | undefined): Promise<StoredAnswer | undefined> {
+  if (purged) return undefined;
   const queued = pending.get(url);
   if (queued !== undefined) return queued.session === session ? queued : undefined;
   if (session === undefined) return undefined;
@@ -171,8 +199,42 @@ export function forgetStoredPane(pane: string): void {
   });
 }
 
+/**
+ * A stored conversation is the signed-in person's: it goes, with every queued write, when the sign-in ends here
+ * (sign out, sign out of every device, account deletion).
+ */
+export function purgeConversationStore(): void {
+  purged = true;
+  endedSignIn = undefined;
+  void readSession().then((session) => { if (purged && endedSignIn === undefined) endedSignIn = signInOf(session); }, () => undefined);
+  for (const hook of purgeHooks) hook();
+  pending.clear(); lastWritten.clear(); refreshing.clear(); failed.clear();
+  if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+  const was = opened;
+  opened = undefined;
+  database?.close(); database = null;
+  void (was ?? Promise.resolve(null)).then((db) => { db?.close(); }, () => undefined).then(() => {
+    try { if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase(DB_NAME); } catch { /* nothing stored */ }
+  });
+  announce();
+}
+
+/** The account's session record was written (here or in another tab). */
+export function accountSessionChanged(): Promise<void> {
+  if (!purged) return Promise.resolve();
+  return readSession().then((session) => { if (session !== undefined && signInOf(session) !== endedSignIn) { purged = false; endedSignIn = undefined; } }, () => undefined);
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener(ACCOUNT_SIGN_OUT_EVENT, purgeConversationStore);
+  // Sign-out and account deletion write the session themselves (and other tabs relay them): only a stored sign-in
+  // that is not the one that ended lifts the purge.
+  window.addEventListener(ACCOUNT_SESSION_EVENT, accountSessionChanged);
+}
+
 /** For tests: forget the open database and every queued write. */
 export function resetConversationStore(): void {
+  purged = false; endedSignIn = undefined;
   pending.clear(); lastWritten.clear();
   if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
   opened = undefined;
@@ -180,10 +242,17 @@ export function resetConversationStore(): void {
 
 // A pane shown from the store (or the memory cache) says so until its first live read lands.
 const refreshing = new Set<string>();
+/** Panes whose first live read failed since they were entered: a page restored after that is not "refreshing". */
+const failed = new Set<string>();
 const listeners = new Set<() => void>();
 function announce(): void { for (const listener of listeners) listener(); }
-export function markRefreshing(pane: string): void { if (!refreshing.has(pane)) { refreshing.add(pane); announce(); } }
-export function clearRefreshing(pane: string): void { if (refreshing.delete(pane)) announce(); }
+export function markRefreshing(pane: string): void { if (!failed.has(pane) && !refreshing.has(pane)) { refreshing.add(pane); announce(); } }
+export function clearRefreshing(pane: string): void { failed.delete(pane); if (refreshing.delete(pane)) announce(); }
+/** The first live read of an entered pane failed: nothing is refreshing, and a late restore must not say so. */
+export function markReadFailed(pane: string): void { failed.add(pane); if (refreshing.delete(pane)) announce(); }
+/** A pane is entered or left: what the last visit knew about its first read goes. */
+export function leavePane(pane: string): void { failed.delete(pane); if (refreshing.delete(pane)) announce(); }
+export function isRefreshing(pane: string): boolean { return refreshing.has(pane); }
 export function useConversationRefreshing(pane: string): boolean {
   return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => refreshing.has(pane), () => false);
 }
