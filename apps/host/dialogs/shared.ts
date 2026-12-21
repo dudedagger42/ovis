@@ -458,13 +458,11 @@ export function finishPrompt(
  */
 export function isSetupScreen(parsed: ParsedPrompt): boolean {
   const labels = parsed.options.map((option) => option.label);
-  switch (parsed.responder) {
-    case "claude-setup": return true;
-    case "claude-confirm": return parsed.claudeModelSwitch === undefined && (/^Trust this folder\?$/i.test(parsed.title) || /custom API key/i.test(parsed.title));
-    case "codex-approval": return /^Trust this folder\?$/i.test(parsed.title);
-    case "codex-menu": return labels.some((label) => /^(?:Sign in\b|Use (?:an? )?(?:OpenAI API key|Amazon Bedrock|Google Cloud|custom provider))/i.test(label));
-    default: return false;
-  }
+  const trust = /^Trust this folder\?$/i.test(parsed.title);
+  if (parsed.responder === "claude-setup") return true;
+  if (parsed.responder === "claude-confirm") return parsed.claudeModelSwitch === undefined && (trust || /custom API key/i.test(parsed.title));
+  if (parsed.responder === "codex-approval") return trust;
+  return parsed.responder === "codex-menu" && labels.some((label) => /^(?:Sign in\b|Use (?:an? )?(?:OpenAI API key|Amazon Bedrock|Google Cloud|custom provider))/i.test(label));
 }
 
 export function publicPrompt(parsed: ParsedPrompt): InteractivePrompt {
