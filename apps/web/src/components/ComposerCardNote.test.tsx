@@ -163,3 +163,32 @@ it("offers Send anyway on a refusal for an unnamed herdr: this one message goes 
     expect(composerDrafts.read(other).text).toBe("another pane's draft");
   } finally { cannot.mockRestore(); composerDrafts.set(other, "", "replace"); }
 });
+
+const action = (label: string): HTMLButtonElement | undefined => [...page.container.querySelectorAll<HTMLButtonElement>(".composer-note-action")].find((item) => item.textContent === label);
+
+it("keeps the held input until the send over it is accepted, through a refusal and that note's own button", async () => {
+  const held = { note: "Not sent: send or discard the held input first.", held: true as const };
+  const box = { note: "Not sent: Claude Code's input box may not be empty.", anyway: true as const };
+  const sends: unknown[][] = [];
+  const discarded: string[] = [];
+  const answers = [held, box, true] as const;
+  const onSend: ComposerProps["onSend"] = (...args) => { sends.push(args); return answers[sends.length - 1]!; };
+  await page.render(<Composer {...props(null, held)} onSend={onSend} onDiscardHeld={() => discarded.push("held")} />);
+  await send("hello agent");
+  await act(async () => { action("Discard held input and send")?.click(); });
+  expect(discarded).toEqual([]);
+  await act(async () => { action("Send anyway")?.click(); });
+  expect(sends.map((args) => args[8])).toEqual([undefined, true, true]);
+  expect(discarded).toEqual(["held"]);
+});
+
+it("gives a Take it back that timed out on an unnamed herdr no Send anyway", async () => {
+  const withheld = { note: "Not sent: Enter was withheld.", withheld: "hello agent" };
+  const unnamed = { note: "Not sent: this PC has not confirmed which terminals it holds.", unnamed: true as const };
+  let count = 0;
+  await page.render(<Composer {...props(null, withheld)} onSend={() => ++count === 1 ? withheld : unnamed} />);
+  await send("hello agent");
+  await act(async () => { action("Take it back")?.click(); });
+  expect(shownNote()).toBe(unnamed.note);
+  expect(action("Send anyway")).toBeUndefined();
+});

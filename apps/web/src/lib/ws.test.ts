@@ -3959,3 +3959,17 @@ it("ends a send still waiting for the connection when the socket closes", async 
   await settle();
   expect(answer).toMatchObject({ ok: false, code: "not_transmitted" });
 });
+
+it("counts a send's wait for the connection from the click it already waited on", async () => {
+  using _timers = fakeTimers();
+  const { client, socket } = liveClient(["submit"]);
+  try {
+    socket.receive(snapshot(["input-ready", "submit"], "L1"));
+    socket.disconnect();
+    let answer: unknown;
+    void client.submit("w1:p1", "hello", "hello", false, "immediate", undefined, false, undefined, undefined, false, false, undefined, undefined, undefined, undefined, Date.now() - 9_000)!.then((result) => { answer = result; });
+    jest.advanceTimersByTime(1_001);
+    await settle();
+    expect(answer).toMatchObject({ ok: false, code: "not_transmitted" });
+  } finally { client.close(); }
+});

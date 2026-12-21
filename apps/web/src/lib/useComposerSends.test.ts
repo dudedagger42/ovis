@@ -1,6 +1,7 @@
 import { expect, it, spyOn } from "bun:test";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { openPage } from "./page.fixture.ts";
 import { testTerminal } from "./ghostty/testTerminal.test-support.ts";
 import { readFileSync } from "node:fs";
 import { claudeMainAtRest } from "./compose.ts";
@@ -869,17 +870,22 @@ it("holds a send until the PC names the herdr the stored state is for: it goes f
     named.mockResolvedValue("different");
     expect(await composer.composerSend("one")).toContain("Recover");
     named.mockResolvedValue("timeout");
-    expect(await composer.composerSend("two")).toMatchObject({ unnamed: true });
+    // Claude has no session to send to unnamed: the note alone
+    expect(await composer.composerSend("two")).toContain("not confirmed");
     expect(typed).toEqual([]);
     named.mockResolvedValue("same");
     const box = composerDraftKey(paneStorageId("local", pane));
     // the box was emptied while the send waited: nothing is sent
+    composerDrafts.set(box, "three", "replace");
+    const emptied = composer.composerSend("three");
     composerDrafts.set(box, "", "replace");
-    expect(await composer.composerSend("three")).toContain("changed");
+    expect(await emptied).toContain("changed");
     expect(typed).toEqual([]);
     // edited down to a part of the message: not the message that was asked for
+    composerDrafts.set(box, "three", "replace");
+    const edited = composer.composerSend("three");
     composerDrafts.set(box, "thr", "replace");
-    expect(await composer.composerSend("three")).toContain("changed");
+    expect(await edited).toContain("changed");
     expect(typed).toEqual([]);
     composerDrafts.set(box, "three", "replace");
     expect(await composer.composerSend("three")).toBe(true);
@@ -911,4 +917,102 @@ it("shows the waiting bubble through the wait for the herdr's name: it stays whe
     await composer.composerSend("hello");
     expect(currentWaitingSends(key)).toEqual([]);
   } finally { awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(key); composerDrafts.set(box, "", "replace"); }
+});
+
+/** the hook on a live root, so that what the pane reads after the click reaches the send that waited */
+async function liveSends(pane: string, first: Partial<ComposerSendsDeps>) {
+  const page = openPage(), calls: unknown[][] = [];
+  let actions!: ReturnType<typeof useComposerSends>, extra = first;
+  const base = {
+    agent: "pi", agentStatus: "idle", claudeTarget: null, paneId: pane, paneRef: { current: pane }, machineId: "local", queueOwner: paneStorageId("local", pane),
+    socketRef: { current: { connected: true } as HerdrSocket }, sessionRef: { current: null }, pendingScopeRef: { current: "scope" },
+    heldRef: { current: false }, secretRef: { current: null }, observeRef: { current: false }, draftHeldForRef: { current: null },
+    stillOpenRef: { current: null }, stillOpenNotedRef: { current: false }, chatNavigation: { current: 0 }, setChatLocalSend: () => {},
+    ended: false, heldByOpenQueue: false, answering: null, answerPending: false, pendingAnswer: null, settings: { autoSendQueued: false },
+    noteSent: () => {}, t: (text: string) => text,
+    submitComposerMessage: (...args: unknown[]) => { calls.push(args); return Promise.resolve({ ok: true } as const); },
+  };
+  function Composer(props: { extra: Partial<ComposerSendsDeps> }) {
+    actions = useComposerSends({ ...base, ...props.extra } as unknown as ComposerSendsDeps);
+    return null;
+  }
+  const render = async (next: Partial<ComposerSendsDeps> = {}) => { extra = { ...extra, ...next }; await act(async () => { await page.render(createElement(Composer, { extra })); }); };
+  await render();
+  return { calls, render, send: (...args: Parameters<ReturnType<typeof useComposerSends>["composerSend"]>) => actions.composerSend(...args), close: () => page.close() };
+}
+
+it("sends a waited message with the session and agent the pane reads after the click, not those of the click", async () => {
+  const pane = "awaiting-target";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const later = Promise.withResolvers<"same" | "different" | "timeout">();
+  const named = spyOn(paneLifetimes, "whenNamed").mockReturnValue(later.promise);
+  // no herdr named at the click: no session, so no target
+  const live = await liveSends(pane, { agent: "claude", claudeTarget: null });
+  try {
+    const sent = live.send("hello") as Promise<unknown>;
+    const item = { pane_id: pane, terminal_id: "term", agent: "claude", agent_session: { agent: "claude", kind: "id", source: "ovis:claude", value: "A", selection: "selected" } };
+    observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
+    later.resolve("same");
+    await live.render({ claudeTarget: sessionBinding(item, "runtime") });
+    expect(await sent).toBe(true);
+    expect(live.calls.map((args) => [args[0], args[6]])).toEqual([["hello", true]]);
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
+});
+
+it("sends for an agent alone after a wait, ungated, and while the PC names no herdr, though the agent exited meanwhile", async () => {
+  const pane = "shell-safe";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const generation = spyOn(paneLifetimes, "generation").mockReturnValue("runtime");
+  const later = Promise.withResolvers<"same" | "different" | "timeout">();
+  const named = spyOn(paneLifetimes, "whenNamed").mockReturnValue(later.promise);
+  const live = await liveSends(pane, {});
+  try {
+    const waited = live.send("waited") as Promise<unknown>;
+    await live.render({ agent: null });
+    later.resolve("same");
+    expect(await waited).toBe(true);
+    await live.render({ agent: "pi" });
+    await live.send("ungated", undefined, false, false, false, false, undefined, true);
+    awaiting.mockReturnValue(false);
+    await live.send("named");
+    // a page that knew its herdr gets a read that names none
+    generation.mockReturnValue(null);
+    await live.send("unnamed");
+    await live.render({ agent: null });
+    await live.send("shell");
+    expect(live.calls.map((args) => [args[0], args[6]])).toEqual([["waited", true], ["ungated", true], ["named", false], ["unnamed", true], ["shell", false]]);
+  } finally { await live.close(); awaiting.mockRestore(); generation.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
+});
+
+it("offers Send anyway only for the box's own send, and not for Claude", async () => {
+  const pane = "anyway-only";
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed").mockResolvedValue("timeout");
+  const live = await liveSends(pane, {});
+  try {
+    expect(await live.send("box")).toMatchObject({ unnamed: true });
+    for (const args of [["a", "a"], ["b", undefined, true], ["c", undefined, false, false, true], ["d", undefined, false, false, false, true], ["e", undefined, false, false, false, false, "take_back"]] as const) {
+      expect(typeof await live.send(...(args as unknown as [string]))).toBe("string");
+    }
+    await live.render({ agent: "claude" });
+    expect(typeof await live.send("box")).toBe("string");
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); }
+});
+
+it("sends a quick reply that waited, whatever the box holds, and hands on the click's time and the discard", async () => {
+  const pane = "quick-reply", box = composerDraftKey(paneStorageId("local", pane));
+  const awaiting = spyOn(paneLifetimes, "awaiting").mockReturnValue(true);
+  const named = spyOn(paneLifetimes, "whenNamed").mockResolvedValue("same");
+  const live = await liveSends(pane, {});
+  try {
+    composerDrafts.set(box, "a half-written draft", "replace");
+    const before = Date.now();
+    expect(await live.send("yes")).toBe(true);
+    const extra = live.calls[0]?.[11] as { overHeld: boolean; tappedAt: number };
+    expect(extra.overHeld).toBe(false);
+    expect(extra.tappedAt).toBeGreaterThanOrEqual(before);
+    awaiting.mockReturnValue(false);
+    await live.send("over", undefined, false, false, false, false, undefined, false, true);
+    expect(live.calls[1]?.[11]).toEqual({ overHeld: true });
+  } finally { await live.close(); awaiting.mockRestore(); named.mockRestore(); forgetWaitingSends(waitingKey("local", pane)); composerDrafts.set(box, "", "replace"); }
 });

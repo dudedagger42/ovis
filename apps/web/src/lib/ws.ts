@@ -1215,14 +1215,15 @@ export class HerdrSocket {
    * `sendAnyway`: an immediate send after a refusal that showed the box (ClientMessage `send_anyway`)
    * `holdOnly`: a hold that must never go on its own (the composer's Alt+Enter): refused, not queued, where the bridge cannot hold
    * `withheld`: Send it or Take it back on this same message, whose Enter into Claude Code was withheld (ClientMessage `withheld`) */
-  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back"): Promise<SubmitResult> | null {
+  submit(paneId: string, text: string, payload: string, typed = false, delivery: SubmitDelivery = "immediate", clearDraft?: string, sendAnyway = false, resendId?: string, generation?: number, agentOnly = false, holdOnly = false, commandKey?: string, onSent?: () => void, selection?: SubmitSelection, withheld?: "send" | "take_back", clickedAt?: number): Promise<SubmitResult> | null {
     // a send tapped while the connection is coming back waits for it, up to RECONNECT_SEND_WAIT_MS, and goes once when it
     // opens: the caller shows it as sent at once and keeps its text until the PC's receipt (an answer that names no
     // delivery leaves the draft where it was)
     if (!this.connected && this.reconnecting && delivery === "immediate" && resendId === undefined && !typed) {
       // the herdr it was typed for: a replaced herdr that reuses the pane ID must never be handed it
       const queuedFor = this.conn.lifetime !== null ? this.conn.lifetime : this.conn.priorLifetime;
-      const tappedAt = Date.now();
+      // a send that already waited for the herdr's name has used part of the limit
+      const tappedAt = clickedAt ?? Date.now();
       return new Promise<SubmitResult>((resolve) => {
         let timer = 0, over = false;
         // the limit's end, or the socket's own close
@@ -1253,7 +1254,7 @@ export class HerdrSocket {
             if (sent === null) resolve(RECONNECT_FAILED); else void sent.then(resolve);
           });
         };
-        timer = window.setTimeout(giveUp, RECONNECT_SEND_WAIT_MS);
+        timer = window.setTimeout(giveUp, Math.max(0, RECONNECT_SEND_WAIT_MS - (Date.now() - tappedAt)));
         this.conn.waitingSends.add(giveUp);
         this.conn.openWaiters.add(run);
       });
