@@ -109,3 +109,23 @@ describe("Codex's sign-in screens", () => {
     expect(answerKeys(other, { option_index: 3 })).toEqual([{ keys: ["down"] }, { keys: ["down"] }, { keys: ["down"] }, { keys: ["enter"] }]);
   });
 });
+
+describe("the setup flag the terminal lens points at", () => {
+  test("is set on first-run, trust and sign-in cards and on no other", () => {
+    for (const [agent, name] of [["claude", "claude-setup-theme"], ["claude", "claude-setup-trust"], ["claude", "claude-setup-security"], ["codex", "codex-setup-signin"]] as const) {
+      expect(parseInteractivePrompt(agent, screen(name))?.setup, name).toBe(true);
+    }
+    expect(parseInteractivePrompt("claude", screen("claude-setup-apikey"))?.setup).toBe(true);
+    // a menu of Codex's that is no sign-in is no setup screen
+    expect(parseInteractivePrompt("codex", screen("codex-setup-signin").replace(/Sign in/g, "Pick"))?.setup).toBeUndefined();
+  });
+});
+
+describe("Codex's sign-in sub-menu, which ends on a second hint row", () => {
+  test("is live with its hint above `Press esc to go back`, and not once other output follows", () => {
+    const other = screen("codex-setup-signin-other");
+    const parsed = parsedByPublicPrompt.get(parseInteractivePrompt("codex", other)!)!;
+    expect(promptTailIsActive(parsed, other)).toBe(true);
+    expect(promptTailIsActive(parsed, `${other}\n  something else printed after\n`)).toBe(false);
+  });
+});

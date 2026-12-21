@@ -155,4 +155,6 @@ export const TERMINAL_KO: Record<string, string> = {
   "Selection start": "선택 시작",
   "Selection end": "선택 끝",
   "Copy terminal text to this device?": "터미널 텍스트를 이 기기에 복사할까요?",
+  "Setup choice waiting": "설정 선택 대기 중",
+  "Show in chat": "채팅에서 보기",
 };

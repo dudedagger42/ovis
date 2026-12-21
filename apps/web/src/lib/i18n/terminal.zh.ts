@@ -155,4 +155,6 @@ export const TERMINAL_ZH: Record<string, string> = {
   "Selection start": "选择起点",
   "Selection end": "选择终点",
   "Copy terminal text to this device?": "将终端文本复制到此设备？",
+  "Setup choice waiting": "等待设置选择",
+  "Show in chat": "在聊天中显示",
 };

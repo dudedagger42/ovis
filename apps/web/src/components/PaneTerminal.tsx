@@ -26,6 +26,7 @@ import { outcomeCommand } from "../lib/outcomeChip.ts";
 import { composerLift, greetingMemory, greetingFits, greetingFolder, roomOverComposer, showsGreeting } from "../lib/greeting.ts";
 import { answerHint, answerRefusal } from "../lib/promptAnswer.ts";
 import { useMachineApi, useMachineId } from "../lib/machineContext.tsx";
+import { useSetupWaiting } from "../lib/useSetupWaiting.ts";
 import { useSessionHistoryOffered } from "../lib/useSessionHistoryOffered.ts";
 import { paneStorageId } from "../../../../packages/protocol/machines.ts";
 import { labelledAgent } from "../../../../packages/protocol/supported-agents.ts";
@@ -130,6 +131,8 @@ export interface PaneTerminalProps {
   machineName?: string;
   view: PaneView;
   onOpenTerminal?: (() => void) | undefined;
+  /** switches this pane to its chat lens (the notice that points at a setup card); never called on its own */
+  onShowChat?: (() => void) | undefined;
   peek?: TerminalPeek | null;
   onPeek?: ((request: PeekRequest) => void) | undefined;
   onEndPeek?: (peek: TerminalPeek) => void;
@@ -220,6 +223,7 @@ export function PaneTerminal({
   role = "interact",
   deviceWatching = false,
   onOpenTerminal,
+  onShowChat,
   peek: peekProp = null,
   onPeek,
   onEndPeek,
@@ -630,6 +634,7 @@ export function PaneTerminal({
   const [chatRefresh, setChatRefresh] = useState(0);
   const [chatInvalidation, setChatInvalidation] = useState(0);
   const [approvalReflow, setApprovalReflow] = useState({ pane: "", revision: 0, pending: false, promptId: "" });
+  const setupWaiting = useSetupWaiting({ paneId, agent, agentStatus, enabled: presented && shown && !chatView && connected && !ended && peek === null && onShowChat !== undefined });
   const { autoPeek, stillOpen, stillOpenRef, setStillOpen, pendingOpenRef, undecidedOpenRef, chatHistoryRef, stillOpenNotedRef, onInputRowFrameRef, stillOpenNote, showStillOpen } = usePeekReturn({ activeRef, agent, agentRef, agentStatus, chatMounted, coarseRef, compositionCommitPendingRef, composingRef, draftHeldForRef, ended, findOpenRef, frameGateRef, inputRowNow, lineComposingRef, onEndPeekRef, onOpenTerminal, onPeekRef, paneId, paneRef, peek, peekRef, presented, receiptRowRef, stackRef, termRef, terminalId, t, heldRef, unsupportedRef });
   const { conversationPushes, setConversationPushes, onConversationWatch, chatOutputRef, onTerminalOutput, chatDeltaRef, onConversationDelta, chatSent, setChatSent, chatUnsent, setChatUnsent, chatMetadata, redrawGreeting, onChatRead, greetingRoom, setGreetingRoom, greetingRef, chatPrompt, promptRefresh, setPromptRefresh, chatSuggestion, chatRestored, pendingAnswer, setPendingAnswer, promptDock, setPromptDock, onPromptAnswered, clearPendingAnswer, onChatPrompt, onChatMetadata, onChatSuggestion, onChatRestored } = useChatCallbacks({ activeRef, agentStatus, codexTarget, chatHistoryRef, chatViewRef, findOpenRef, machineId, pendingOpenRef, setStillOpen, socketRef, stackRef, stillOpenRef, undecidedOpenRef });
   const finishApprovalReflow = useCallback((pane: string, revision: number) => {
@@ -982,7 +987,7 @@ export function PaneTerminal({
       <PaneTerminalBanners paneId={paneId} chatView={chatView} presented={presented} shown={shown} noticesDocked={noticesDocked} held={held} observing={observing} viewOnly={viewOnly} canTakeOver={canTakeOver} onOpenHere={openHere}
         unsupported={unsupported} outputError={outputError} reattachRef={reattachRef} inputError={inputError} setInputError={setInputError} connected={connected} connectedBefore={connectedBefore} connectionShown={connectionShown}
         inputReady={inputReady} ended={ended} released={released} watching={watching} idleView={idleView} resumeHeld={resumeHeld} draft={reading ? EMPTY_DRAFT : draft} sendDraft={sendDraft} discardDraft={discardDraft} secretActive={secretActive}
-        peek={peek} autoPeek={autoPeek} onEndPeek={onEndPeek} onOpenTerminal={onOpenTerminal} clipboardNote={clipboardNote} pendingCopy={activePendingCopy}
+        peek={peek} autoPeek={autoPeek} onEndPeek={onEndPeek} onOpenTerminal={onOpenTerminal} clipboardNote={clipboardNote} pendingCopy={activePendingCopy} setupWaiting={setupWaiting} onShowChat={onShowChat}
         selectionRow={touchHandles === null && selectionRow}>
         {findBarShown && (
           <FindBar key={paneId} paneId={paneId} viewportIntent={viewportIntent} onResult={setSearchState} activePane={active} focusRequest={findRequest} disabled={!connected || held || ended || released || !outputReady}

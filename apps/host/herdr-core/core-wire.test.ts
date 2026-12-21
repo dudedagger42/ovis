@@ -366,6 +366,50 @@ describe("herdr-core adapter", () => {
     expect(snapshot.panes.map((p) => [p.pane_id, p.agent, p.agent_status])).toEqual([["t1", "claude", "blocked"], ["t2", null, "unknown"]]);
   });
 
+  it("names a Codex from the cached process table, never awaits it, and leaves a pane with an agent alone", async () => {
+    const codex = "C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.exe";
+    const rows = [{ pid: 10, parent: 1, path: "C:\\Windows\\System32\\cmd.exe", commandLine: "cmd.exe" }, { pid: 11, parent: 10, path: codex, commandLine: codex },
+      { pid: 20, parent: 1, path: "C:\\Windows\\System32\\cmd.exe", commandLine: "cmd.exe" }, { pid: 21, parent: 20, path: codex, commandLine: codex },
+      { pid: 30, parent: 1, path: "C:\\Windows\\System32\\cmd.exe", commandLine: "cmd.exe" }, { pid: 31, parent: 30, path: codex, commandLine: codex }];
+    let reads = 0;
+    const { socket } = await setup([
+      terminal("t1", { pid: 10 }),
+      terminal("t2", { pid: 20 }),
+      terminal("t3", { pid: 30, status: { app: "claude", state: "idle" } }),
+    ], {}, undefined, undefined, { platform: "win32", processTable: async () => { reads += 1; return rows; } });
+    const first = await sessionSnapshot(socket);
+    expect(first.panes.map((p) => [p.pane_id, p.agent])).toEqual([["t1", null], ["t2", null], ["t3", "claude"]]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const second = await sessionSnapshot(socket);
+    expect(second.panes.map((p) => [p.pane_id, p.agent])).toEqual([["t1", "codex"], ["t2", "codex"], ["t3", "claude"]]);
+    expect(reads).toBe(1);
+  });
+
+  it("tells listeners the layout changed once a table read names a pane, so the name does not wait for the next poll", async () => {
+    const rows = [{ pid: 10, parent: 1, path: "cmd.exe", commandLine: "cmd.exe" }, { pid: 11, parent: 10, path: "codex.exe", commandLine: "codex.exe" }];
+    let cores: FakeCore[] = [];
+    const made = await setup([terminal("t1", { pid: 10 })], { "events.subscribe": () => ({ channel: cores.at(-1)!.channel(), seq: 1, terminals: [] }) },
+      undefined, undefined, { platform: "win32", processTable: async () => rows });
+    cores = made.cores;
+    const updated = await nextLayout(made.socket);
+    await sessionSnapshot(made.socket);
+    expect(await Promise.race([updated.promise.then(() => "told"), Bun.sleep(2_000).then(() => "not told")])).toBe("told");
+  });
+
+  it("refuses a message to a pane whose startup agent quit since the table named it, rather than leaving it to be typed into the shell", async () => {
+    const shell = { pid: 10, parent: 1, path: "cmd.exe", commandLine: "cmd.exe" };
+    let rows = [shell, { pid: 11, parent: 10, path: "codex.exe", commandLine: "codex.exe" }];
+    const { socket, cores } = await setup([terminal("t1", { pid: 10 })], {}, undefined, undefined, { platform: "win32", processTable: async () => rows });
+    await sessionSnapshot(socket);
+    await Bun.sleep(50);
+    expect((await sessionSnapshot(socket)).panes[0]!.agent).toBe("codex");
+    // still running: the adapter has no report to send it by, as before
+    expect(await failure(agentPrompt("t1", "rm -rf build", socket))).toBe("agent_not_found");
+    rows = [shell];
+    expect(await failure(agentPrompt("t1", "rm -rf build", socket))).toBe("startup_agent_gone");
+    expect(cores.flatMap((core) => core.calls.map((call) => call.method))).not.toContain("terminal.send");
+  });
+
   it("shows agy's plan review at rest, whose input box takes the reply, and its question and approvals blocked", async () => {
     const agy = (msg: string, kind: string) => ({ app: "antigravity", state: "blocked", kind, msg });
     const { socket } = await setup([

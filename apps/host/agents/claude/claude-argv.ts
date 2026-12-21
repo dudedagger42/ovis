@@ -97,7 +97,7 @@ function optionEnd(args: readonly string[], at: number): number {
   return end;
 }
 
-function firstOperand(args: readonly string[]): number {
+export function firstOperand(args: readonly string[]): number {
   for (let at = 0; at < args.length; at++) {
     const arg = args[at]!;
     if (arg === "--") return at + 1 < args.length ? at + 1 : -1;

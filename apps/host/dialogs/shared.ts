@@ -452,6 +452,21 @@ export function finishPrompt(
   };
 }
 
+/**
+ * The agent's own first-run screens, the ones the terminal lens points at: Claude's theme, login and security notes, the
+ * folder trust and API-key checks of either agent, Codex's sign-in menus. Not any other confirm or menu.
+ */
+export function isSetupScreen(parsed: ParsedPrompt): boolean {
+  const labels = parsed.options.map((option) => option.label);
+  switch (parsed.responder) {
+    case "claude-setup": return true;
+    case "claude-confirm": return parsed.claudeModelSwitch === undefined && (/^Trust this folder\?$/i.test(parsed.title) || /custom API key/i.test(parsed.title));
+    case "codex-approval": return /^Trust this folder\?$/i.test(parsed.title);
+    case "codex-menu": return labels.some((label) => /^(?:Sign in\b|Use (?:an? )?(?:OpenAI API key|Amazon Bedrock|Google Cloud|custom provider))/i.test(label));
+    default: return false;
+  }
+}
+
 export function publicPrompt(parsed: ParsedPrompt): InteractivePrompt {
   const prompt: InteractivePrompt = {
     id: parsed.id,
@@ -476,6 +491,7 @@ export function publicPrompt(parsed: ParsedPrompt): InteractivePrompt {
     ...(parsed.default_option_indices ? { default_option_indices: parsed.default_option_indices } : {}),
     ...(parsed.default_custom_text ? { default_custom_text: parsed.default_custom_text } : {}),
     ...(parsed.fallback ? { fallback: true as const } : {}),
+    ...(isSetupScreen(parsed) ? { setup: true as const } : {}),
     ...(parsed.own_text ? { own_text: parsed.own_text } : {}),
     ...(parsed.screen_words ? { screen_words: parsed.screen_words } : {}),
     ...(parsed.option_preview ? { option_preview: parsed.option_preview } : {}),

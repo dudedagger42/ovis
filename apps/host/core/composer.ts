@@ -1162,6 +1162,8 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
           if (refused !== undefined) throw refused;
           if (!(error instanceof HerdrError)) throw error;
           if (clearDraft !== undefined || sendAnyway) throw error;
+          // the roster's cached name outlived the agent (core-wire-answers.ts): what is left is a shell
+          if (error.code === "startup_agent_gone") throw new HerdrError("agent_not_ready", NO_AGENT_MESSAGE);
           // a message for an agent alone (#511) is never typed into what is there once the agent has gone
           if ((agentOnly || agyTarget !== undefined) && (error.code === "agent_not_found" || error.code === "agent_not_ready")) throw new HerdrError("agent_not_ready", NO_AGENT_MESSAGE);
           // nor typed past a collapsed queue: herdr cannot type only if the agent still runs, and Codex may exit first

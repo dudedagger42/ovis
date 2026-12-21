@@ -4,7 +4,9 @@ import { rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { linuxCodexStartup } from "./codex-startup.ts";
-import { descendantProcesses, windowsProcessTable } from "../platform/windows-processes.ts";
+import { CODEX_VALUE_FLAGS, NON_INTERACTIVE_CODEX, windowsStartupAgent } from "./windows-agent-startup.ts";
+import { recentProcessTable } from "../agents/common/agent-processes.ts";
+import { descendantProcesses, windowsProcessTable, type ProcessRow } from "../platform/windows-processes.ts";
 import { jobProcessesBelow, linuxForegroundJob } from "../platform/foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
 import { type HcConnection, HcError, HcReplyError } from "../../../packages/hc/connection.ts";
@@ -26,17 +28,15 @@ import type { AdapterOptions } from "./core-wire.ts";
 interface Request { method: string; params: Record<string, unknown>; handOff?: HandOff | undefined; beforeWrite?: (() => void) | undefined }
 type Reply = { result: unknown } | { error: { code: string; message: string } };
 
-// Codex 0.177.4's commands other than the chat TUI, resume and fork.
-const NON_INTERACTIVE_CODEX = new Set(["agents", "exec", "e", "review", "login", "logout", "mcp", "plugin", "app-server", "remote-control",
-  "completion", "update", "doctor", "sandbox", "debug", "queue", "archive", "delete", "migrate-rollouts", "migrate-nfs-db", "unarchive",
-  "exec-server", "features", "help", "-h", "--help", "-V", "--version", "mcp-server", "apply", "a", "cloud", "proto", "responses-api-proxy", "stdio-to-uds", "generate-ts"]);
-
-const CODEX_VALUE_FLAGS = new Set(["-c", "--config", "--enable", "--disable", "--env", "-i", "--image", "-m", "--model",
-  "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd", "--add-dir", "-a", "--ask-for-approval", "--remote-auth-token-env"]);
+/** how often the process table is asked for */
+const WINDOWS_TABLE_MS = 15_000;
 
 export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurns: (live: ReadonlySet<string>) => void, options: AdapterOptions, layoutChanged: () => void, places: PanePlaces, sessionOf?: SessionOf): (request: Request) => Promise<Reply> {
   const platform = options.platform ?? process.platform;
   const processTable = options.processTable ?? windowsProcessTable;
+  const windowsTable: { rows: ProcessRow[]; at: number; reading: boolean } = { rows: [], at: 0, reading: false };
+  /** the panes the latest snapshot named from that table, which may still name an agent that has quit */
+  const windowsNamed = new Set<string>();
   const localLinux = !options.otherMachine && platform === "linux";
   const missingJob = (t: HcTerminal) => localLinux && t.state === "live" && !onOtherMachine(t.address) && !t.foreground && t.pid != null;
   /** the app a terminal's shown report names (snapshot.ts `effectiveStatus`): its root report's, else a blocked child record's */
@@ -604,6 +604,46 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
         });
         if (changed) snapshot = { ...shown, panes, agents: panes.filter((pane) => pane.agent).map(agentInfoOf) };
       }
+      // The same on Windows, for a live terminal that shows no agent: what runs under its shell, from the host's shared
+      // process table. Never awaited here: read in the background, at most every 15 seconds, only while such a terminal
+      // exists, and a read that changes a name tells listeners to ask again.
+      if (platform === "win32" && !options.otherMachine) {
+        windowsNamed.clear();
+        const now = Date.now();
+        const byAddress = new Map(terminals.map((t) => [t.address, t]));
+        const shell = (t: HcTerminal | undefined): t is HcTerminal => t !== undefined && t.state === "live" && t.pid != null;
+        const unnamed = snapshot.panes.flatMap((pane) => {
+          const t = byAddress.get(pane.pane_id);
+          return !pane.agent && shell(t) ? [t.pid!] : [];
+        });
+        if (unnamed.length > 0) {
+          const names = (rows: ProcessRow[]) => unnamed.map((pid) => windowsStartupAgent(rows, pid)).join();
+          if (!windowsTable.reading && now - windowsTable.at > WINDOWS_TABLE_MS) {
+            windowsTable.reading = true; windowsTable.at = now;
+            void Promise.resolve().then(() => options.processTable ? options.processTable(5_000) : recentProcessTable()).then((rows) => {
+              if (rows.length === 0) return;
+              const before = names(windowsTable.rows);
+              windowsTable.rows = rows;
+              if (names(rows) === before) return;
+              // hc did not report this, as with a late git answer
+              invalidatePlaces(false);
+              layoutChanged();
+            }, () => {}).finally(() => { windowsTable.reading = false; });
+          }
+          if (windowsTable.rows.length > 0) {
+            let changed = false;
+            const panes = snapshot.panes.map((pane) => {
+              const t = byAddress.get(pane.pane_id);
+              const agent = !pane.agent && shell(t) ? windowsStartupAgent(windowsTable.rows, t.pid!) : null;
+              if (agent === null) return pane;
+              changed = true;
+              windowsNamed.add(pane.pane_id);
+              return { ...pane, agent };
+            });
+            if (changed) snapshot = { ...snapshot, panes, agents: panes.filter((pane) => pane.agent).map(agentInfoOf) };
+          }
+        }
+      }
       return processInfos ? { snapshot, process_infos: processInfos } : { snapshot };
     },
     async "pane.get"(params) {
@@ -832,7 +872,14 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       await inTurn(paneId, async () => {
         const pane = await paneOf(paneId, "agent_not_found");
         const current = await terminal(paneId, "agent_not_found");
-        if (!pane.agent) throw new AdapterError("agent_not_found", `no agent in pane ${paneId}`);
+        if (!pane.agent) {
+          // the composer types a message into a pane with no agent: where the roster still names one from the cached
+          // table, look again first, or a bare shell would run the message of a chat whose agent has quit
+          if (windowsNamed.has(paneId) && !(current.pid != null && windowsStartupAgent(await processTable(5_000), current.pid))) {
+            throw new AdapterError("startup_agent_gone", `the agent in pane ${paneId} is no longer running`);
+          }
+          throw new AdapterError("agent_not_found", `no agent in pane ${paneId}`);
+        }
         const force = agyPlanReview(effectiveStatus(current.status, current.records));
         // past hc's quiet pause, a send it still holds waits for a draft typed in the terminal (hc 0.1.20+), which the
         // person cannot send or clear from Ovis while this message holds the pane: hc is asked to drop it, and only

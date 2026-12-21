@@ -155,4 +155,6 @@ export const TERMINAL_JA: Record<string, string> = {
   "Selection start": "選択の開始",
   "Selection end": "選択の終了",
   "Copy terminal text to this device?": "ターミナルのテキストをこのデバイスにコピーしますか？",
+  "Setup choice waiting": "セットアップの選択が待機中",
+  "Show in chat": "チャットで表示",
 };

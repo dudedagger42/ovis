@@ -67,6 +67,8 @@ export interface InteractivePrompt {
   /** the last-resort card for a blocked pane no reader knows: answered with its own buttons only,
    * so a message typed in the chat still goes to the agent as typed */
   fallback?: true;
+  /** a startup or setup screen of the agent (first-run, sign-in, folder trust), not a question it asks mid-work: the terminal lens points to its card */
+  setup?: true;
   /** Claude's plan file behind a plan card, whose whole text is then the body: opened in the file viewer */
   plan_file?: string;
   /**

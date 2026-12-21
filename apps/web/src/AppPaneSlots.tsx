@@ -282,6 +282,7 @@ export const AppPaneSlots = memo(function AppPaneSlots({
                     view={item ? lensOf(item) : slotView}
                     onOpenTerminal={item ? () => { if (active && item.pane_id === selectedPaneId) setView("terminal", "pane"); else pickView(machineId, item.pane_id, "terminal", "pane"); } : undefined}
                     peek={active && item?.pane_id === selectedPaneId ? peekFor(terminalPeek, slot, machineId, item.pane_id) : null}
+                    onShowChat={item ? () => { if (active && item.pane_id === selectedPaneId) setView("chat", "pane"); else pickView(machineId, item.pane_id, "chat", "pane"); } : undefined}
                     onPeek={active && item && item.pane_id === selectedPaneId && attach ? (request: PeekRequest) => setTerminalPeek({ ...request, slot, machineId, paneId: item.pane_id }) : undefined}
                     onEndPeek={endPeek}
                     onOpenHistory={item && sessionHistoryAgent(item.agent) !== null ? () => actions.openSessionHistory({ machineId, workspaceId: item.workspace_id, agent: item.agent, scope: "pane", paneId: item.pane_id }) : undefined}
