@@ -42,7 +42,7 @@ describe("an agent read from a Windows terminal's process tree before it reports
   test("names nothing for Claude run by a program or for a job that is no chat", () => {
     const claude = "C:\\Users\\u\\.local\\bin\\claude.exe";
     const named = (rest: string) => windowsStartupAgent([row(10, 1, "cmd.exe"), row(11, 10, claude, `${claude} ${rest}`)], 10);
-    for (const rest of ["--input-format stream-json", "--output-format=stream-json", "mcp serve", "update", "doctor", "config list",
+    for (const rest of ["-cp \"x\"", "-pc", "--input-format stream-json", "--output-format=stream-json", "mcp serve", "update", "doctor", "config list",
       "install", "setup-token", "plugin list", "--model x mcp list", "--verbose auth login"]) expect(named(rest), rest).toBeNull();
     for (const rest of ["--model mcp", "--resume", "\"update the readme\"", "-- update", "--continue"]) expect(named(rest), rest).toBe("claude");
   });

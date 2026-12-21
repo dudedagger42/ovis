@@ -93,10 +93,10 @@ const RESTORED_CLEAR_RESERVE_MS = 2_000;
  */
 const TYPED_LINE_MAX = 200;
 
-const PROMPT_REFUSED = new Set(["agent_not_found", "agent_not_ready", "agent_blocked"]);
+const PROMPT_REFUSED = new Set(["agent_not_found", "agent_not_ready", "agent_blocked", "startup_agent_gone"]);
 /** A reply from herdr refusing the first input, not a missing reply or a refusal after a paste. */
 export const refusedFirstWrite = (error: unknown): boolean => error instanceof HerdrError && error.fromReply
-  && (error.code === "agent_not_found" || submitNotTyped(error.code));
+  && (error.code === "agent_not_found" || error.code === "startup_agent_gone" || submitNotTyped(error.code));
 
 export const modelSwitchText = (agent: string | null, text: string): string =>
   agentDriver(agent).rewriteCommand?.(text) ?? text;

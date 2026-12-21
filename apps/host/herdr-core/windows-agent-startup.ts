@@ -31,7 +31,8 @@ function interactive(agent: string, argv: readonly string[]): boolean {
   const at = argv.findIndex((word) => /^(?:codex|claude)(?:-[a-z0-9_-]+)?(?:\.(?:exe|js|cmd))?$/i.test(base(word)));
   const args = argv.slice(at < 0 ? 1 : at + 1);
   if (agent === "claude") {
-    if (args.some((word) => CLAUDE_PROGRAM_OPTIONS.has(word.split("=", 1)[0]!))) return false;
+    // `-p` also stands joined to other short flags (`-cp`)
+    if (args.some((word) => CLAUDE_PROGRAM_OPTIONS.has(word.split("=", 1)[0]!) || /^-[cv]*p/.test(word))) return false;
     const operand = firstOperand(args);
     // after `--` it is a prompt, whatever it says
     return operand < 0 || args[operand - 1] === "--" || !NON_INTERACTIVE_CLAUDE.has(args[operand]!);

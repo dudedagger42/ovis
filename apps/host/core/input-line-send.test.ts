@@ -78,7 +78,7 @@ it("still types a short input line, an answer into an open menu included", async
   expect(keys).toHaveBeenCalledWith("w:p1", ["Enter"], undefined, expect.any(Function), undefined, undefined, expect.objectContaining({ paneId: "w:p1" }));
 });
 
-for (const code of ["agent_not_found", "agent_not_ready", "agent_blocked"]) {
+for (const code of ["agent_not_found", "agent_not_ready", "agent_blocked", "startup_agent_gone"]) {
   it(`types a long input line as before when herdr refuses its prompt with ${code}`, async () => {
     const { prompt, typed, keys } = herdr();
     prompt.mockRejectedValue(new client.HerdrError(code, "fixture refusal"));
@@ -87,6 +87,23 @@ for (const code of ["agent_not_found", "agent_not_ready", "agent_blocked"]) {
     expect(keys).toHaveBeenCalledWith("w:p1", ["Enter"], undefined, expect.any(Function), undefined, undefined, expect.objectContaining({ paneId: "w:p1" }));
   });
 }
+
+it("refuses a chat message whose startup agent has quit, types nothing and reports no write", async () => {
+  const { prompt, typed, keys } = herdr();
+  spyOn(client, "paneGet").mockResolvedValue({ pane_id: "w:p1", agent_status: "unknown", cwd: "/tmp", terminal_id: "shell-test" } as Awaited<ReturnType<typeof client.paneGet>>);
+  spyOn(client, "paneRead").mockResolvedValue({ text: "> " } as Awaited<ReturnType<typeof client.paneRead>>);
+  prompt.mockImplementation(async (_target, _text, _socketPath, guard) => {
+    guard?.();
+    throw new client.HerdrError("startup_agent_gone", "fixture refusal", true);
+  });
+  let uncertain = false;
+  await expect(submitter()("w:p1", "rm -rf build", "rm -rf build", Date.now(), false, undefined, { afterWriteFailure: () => { uncertain = true; } }))
+    .rejects.toMatchObject({ code: "agent_not_ready" });
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(uncertain).toBe(false);
+  expect(typed).not.toHaveBeenCalled();
+  expect(keys).not.toHaveBeenCalled();
+});
 
 it("writes and types nothing of a long input line whose sender may no longer type once herdr is reached", async () => {
   const { prompt, typed, keys } = herdr();
