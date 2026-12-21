@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, it, mock } from "bun:test";
+import { afterEach, beforeEach, expect, it, mock, spyOn } from "bun:test";
 import { act } from "react";
 import type { Page } from "../lib/page.fixture.ts";
 import { openComposerPage } from "./Composer.fixture.ts";
 import { Composer, type ComposerProps } from "./Composer.tsx";
 import { composerDrafts } from "../lib/composerDraft.ts";
+import { paneLifetimes } from "../lib/paneLifetime.ts";
 
 const pane = "card-note-pane", draftKey = `ovis:composer-draft:${pane}`;
 const CARD = "Type 1–2 to choose…";

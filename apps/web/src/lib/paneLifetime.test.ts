@@ -410,7 +410,7 @@ describe("pane state per herdr lifetime", () => {
       const before = page(storage);
       before.observe([pc("local", "herdr-a")], title);
       before.paneStorage.setItem(DRAFT, "to send");
-      const clock = fakeClock();
+      const clock = new TestClock();
       const after = new PaneLifetimes(() => storage, () => now.at, () => `id-${++ids}`, clock.timers);
       after.observe([pc("local", undefined)], title);
       return { after, clock, now };
