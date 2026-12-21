@@ -1,3 +1,4 @@
+import { FALLBACK_ENTER_WITHHELD_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, jest, setSystemTime, spyOn } from "bun:test";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -2090,7 +2091,8 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
         expect(fired).toBe(true);
         expect(d.writes).toEqual(["paste \u001b[200~late\u001b[201~"]);
         if (sent === "typed at once") {
-          expect(d.results()).toMatchObject([{ id: 20, ok: false, code: "submit_changed" }]);
+          // the paste sits in Claude's box, its Enter never written: said as a withheld Enter (Send it), not "check the terminal"
+          expect(d.results()).toMatchObject([{ id: 20, ok: false, code: "submit_partial", message: FALLBACK_ENTER_WITHHELD_MESSAGE }]);
           expect(d.waiting()).toEqual([]);
         } else expect(d.waiting()).toEqual(["uncertain"]);
         if (read === 0) {
@@ -2117,7 +2119,8 @@ describe("a /loop wakeup that fires at a Claude pane herdr reads at rest (#3494)
       expect(steps.filter(step => step !== "processes" && step !== "screen").slice(-3)).toEqual(["hold read now", "keys", "hold read now"]);
       expect(steps.slice(steps.lastIndexOf("keys") + 1)).toContain("screen");
       expect(writes).toEqual(["paste \u001b[200~last\u001b[201~"]);
-      const code = only ? "pasted_not_sent" : "submit_changed";
+      // typed at once, its paste left in Claude's box with no Enter is a withheld Enter (Send it); a queued row stays uncertain
+      const code = only ? "pasted_not_sent" : sent === "typed at once" ? "submit_partial" : "submit_changed";
       if (sent === "typed at once") {
         expect(results()).toMatchObject([{ id: 24, ok: false, code }]);
         expect(waiting()).toEqual([]);

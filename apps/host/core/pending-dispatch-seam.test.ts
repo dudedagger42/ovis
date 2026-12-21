@@ -27,6 +27,13 @@ type Knobs = {
   holdAtEnter?: boolean; cardAfterPaste?: boolean;
   /** the user typed into the pane 100 ms before, with the real settle and submit gaps and a clock that stands still */
   typedJustBefore?: boolean;
+  /** what a read of the pane shows, by the read's source and format (`screen` for every read otherwise) */
+  read?: (request: { source?: string; format?: string }, screen: string) => string;
+  /** what the pane shows once a paste went (Claude drawing it in its box) */
+  afterPaste?: string;
+  currentLifetime?: () => string;
+  /** each write's foreground confirm is asked, as herdrRpc asks it on the connected socket, before its guard */
+  confirms?: boolean;
 };
 const NOW = 1_800_000_000_000;
 
@@ -47,7 +54,7 @@ function pane(knobs: Knobs) {
     else waiters.push({ line, nth, reached: reached.resolve });
     return reached.promise;
   };
-  const now = { status: knobs.status, member: true, held: knobs.held ?? false, card: knobs.card ?? false };
+  const now = { status: knobs.status, member: true, held: knobs.held ?? false, card: knobs.card ?? false, session: undefined as unknown };
   spyOn(processStart, "processStartedAtAsync").mockImplementation(async () => 1000);
   spyOn(claudeSessions, "claudeForegroundSession").mockResolvedValue("session-a");
   spyOn(claudeStore, "claudeForegroundWaiting").mockResolvedValue(null);
@@ -58,7 +65,7 @@ function pane(knobs: Knobs) {
     spyOn(Bun, "sleep").mockImplementation(async (ms) => { note(`sleep ${Number(ms)}`); });
   }
   spyOn(herdr, "paneProcessInfo").mockImplementation(async () => ({ pane_id: "p", shell_pid: 41000, foreground_processes: [{ pid: 41001, name: knobs.agent, argv: [knobs.agent] }] }) as Awaited<ReturnType<typeof herdr.paneProcessInfo>>);
-  spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: knobs.screen ?? "" }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  spyOn(herdr, "paneRead").mockImplementation(async (request) => ({ text: knobs.read ? knobs.read(request as { source?: string; format?: string }, knobs.screen ?? "") : knobs.screen ?? "" }) as Awaited<ReturnType<typeof herdr.paneRead>>);
   // as herdrRpc writes: a guard that refuses before anything was written sends nothing and rejects as `cancelled`
   const write = (what: string, guard: (() => boolean) | undefined, before: boolean) => {
     if (before) leaves();
@@ -66,13 +73,21 @@ function pane(knobs: Knobs) {
     note(`${what} ${allowed ? "went" : "refused"}`);
     if (!allowed) throw new herdr.HerdrError("cancelled", "herdr write was not sent: the sender may no longer send");
   };
-  spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard) => {
+  const confirmed = async (what: string, confirm: (() => Promise<boolean>) | undefined) => {
+    if (!knobs.confirms || confirm === undefined || await confirm()) return;
+    note(`${what} unconfirmed`);
+    throw new herdr.HerdrError("cancelled", "herdr write was not sent: its target was not confirmed");
+  };
+  spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
+    await confirmed(`text ${JSON.stringify(text)}`, confirm);
     write(`text ${JSON.stringify(text)}`, guard, knobs.leaveBefore === "text");
     if (knobs.leaveOnPaste) leaves();
     if (knobs.cardAfterPaste) now.card = true;
+    if (knobs.afterPaste !== undefined && text.startsWith("\u001b[200~")) knobs.screen = knobs.afterPaste;
   });
-  spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard) => {
+  spyOn(herdr, "paneSendKeys").mockImplementation(async (_pane, keys, _socket, guard, confirm) => {
     if (knobs.holdAtEnter) now.held = true;
+    await confirmed(`keys ${keys.join(",")}`, confirm);
     write(`keys ${keys.join(",")}`, guard, knobs.leaveBefore === "keys");
   });
   const page = { data: connectionData({ deviceId: undefined, readOnly: false }), getBufferedAmount: () => 0,
@@ -84,13 +99,13 @@ function pane(knobs: Knobs) {
     } };
   const { serialize, current } = serialLane();
   const delivery = createPendingDelivery({
-    options: knobs.typedJustBefore ? {} : { submitDelayMs: 0 }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
+    options: { ...(knobs.typedJustBefore ? {} : { submitDelayMs: 0 }), ...(knobs.currentLifetime ? { currentLifetime: knobs.currentLifetime } : {}) }, clients: new Set<unknown>([page]), attachments: new Map(), serialize,
     lastTyped: new Map(knobs.typedJustBefore ? [["p", NOW - 100]] : []),
     sight: () => ({ facts: () => ({ attached: true, origin: now.member, sameAttachment: true, samePty: true, sameClaim: true, claimed: now.member, member: now.member,
       ready: true, held: false, currentHeld: false, mirror: false, cols: 80 }), write: () => {} }),
     submitText: async (_pane: string, text: string) => { note(`immediate ${JSON.stringify(text)}`); },
     authorizeSocket: () => {},
-    clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: knobs.agent, agent_status: now.status, focused: false, revision: 0 }] }),
+    clientSnapshot: async () => ({ panes: [{ pane_id: "p", terminal_id: "p", workspace_id: "w", tab_id: "t", agent: knobs.agent, agent_status: now.status, focused: false, revision: 0, ...(now.session ? { agent_session: now.session } : {}) }] }),
     queueHeld: (_pane: string, fresh: boolean) => { note(`asked held ${fresh ? "fresh" : "last"}`); return now.held; },
     cardWaiting: () => { note("asked card"); return now.card; },
     omo: { sessionOf: () => null }, SUBMIT_DEADLINE_MS: 45_000,
@@ -275,4 +290,119 @@ it("presses no Enter when a card came up after the paste, and calls the paste un
   await d.queue("carded");
   await d.drained();
   expect(d.trace).toEqual(["asked card", "asked held last", "asked card", "asked card", "asked held fresh", paste("carded"), "asked card", "submit-result submit_changed"]);
+});
+
+// A working Claude on a cold host (the first Send after an Ovis restart): the box's colour read is not in
+// yet, so only its plain rows can be read. The paste is there, and its Enter goes.
+const RULE = "─".repeat(60);
+const claudeBox = (typed: string) => `${RULE}\n❯ ${typed}\n${RULE}\n  [Opus] │ project\n`;
+/** no colour frame yet: every coloured read shows the box as it was before the paste */
+const coldColours = (request: { source?: string; format?: string }, screen: string) => request.format === "ansi" ? claudeBox("") : screen;
+
+async function claudeQueue(d: ReturnType<typeof pane>, id: number, text: string, delivery: "queue" | "hold" = "queue") {
+  const { selectedClaudePane } = await import("../agents/claude/claude-selection.ts");
+  const { sessionBinding } = await import("../../../packages/protocol/live-session.ts");
+  const shown = await selectedClaudePane({ pane_id: "p", terminal_id: "p", agent: "claude", agent_status: d.now.status } as never);
+  d.now.session = shown.agent_session;
+  const target = sessionBinding(shown, "life")!;
+  expect(target).toBeString();
+  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id, pane_id: "p", text, payload: text, delivery,
+    ...(delivery === "queue" ? { queue_agent: "claude" } : {}), agent_only: true, pending_target: target } as never);
+}
+
+it("sends the first queued message to a working Claude whose box colours are not in yet (right after a restart)", async () => {
+  const d = pane({ agent: "claude", status: "working", screen: claudeBox(""), afterPaste: claudeBox("first after restart"), read: coldColours, currentLifetime: () => "life", confirms: true });
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  await claudeQueue(d, 1, "first after restart");
+  await d.drained();
+  expect(d.trace.filter((line) => /^(text|keys|submit-result)/.test(line))).toEqual([paste("first after restart"), "keys Enter went", "submit-result ok"]);
+});
+
+it("says a queued Claude paste whose Enter never went is in the box (Send it), and a second Send presses Enter alone", async () => {
+  const d = pane({ agent: "claude", status: "working", screen: claudeBox(""), afterPaste: claudeBox("no trap"), currentLifetime: () => "life", confirms: true });
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  // the pane's first look after the paste fails (a cold host's read timing out): the Enter is never written
+  const reads = spyOn(herdr, "paneRead");
+  const read = reads.getMockImplementation()!;
+  let failNext = false;
+  spyOn(herdr, "paneSendText").mockImplementation(async (_pane, text, _socket, guard, confirm) => {
+    if (confirm && !await confirm()) throw new herdr.HerdrError("cancelled", "not confirmed");
+    const allowed = guard === undefined || guard();
+    d.trace.push(`text ${JSON.stringify(text)} ${allowed ? "went" : "refused"}`);
+    if (!allowed) throw new herdr.HerdrError("cancelled", "not sent");
+    failNext = true;
+    screen = claudeBox("no trap");
+  });
+  let screen = claudeBox("");
+  reads.mockImplementation(async (request) => {
+    if (failNext && (request as { format?: string }).format === "text") { failNext = false; throw new herdr.HerdrError("timeout", "herdr did not answer in time"); }
+    return { ...(await read(request)), text: screen } as Awaited<ReturnType<typeof herdr.paneRead>>;
+  });
+  const results: Record<string, unknown>[] = [];
+  const send = (d.page as unknown as { send: (value: string) => number }).send;
+  (d.page as unknown as { send: (value: string) => number }).send = (value: string) => {
+    const frame = JSON.parse(value) as Record<string, unknown>;
+    if (frame.type === "submit-result") results.push(frame);
+    return send(value);
+  };
+  await claudeQueue(d, 1, "no trap");
+  await d.drained();
+  const { FALLBACK_ENTER_WITHHELD_MESSAGE } = await import("../../../packages/protocol/submit-outcome.ts");
+  expect(results[0]).toMatchObject({ id: 1, ok: false, code: "submit_partial", message: FALLBACK_ENTER_WITHHELD_MESSAGE });
+  expect(results[0]).not.toHaveProperty("withheld");
+  // its Send it is answered: the paste is known as this message's, withheld, on this pane
+  await d.delivery.pendingFrames.submit(d.page, { type: "submit", id: 3, pane_id: "p", text: "no trap", payload: "no trap", delivery: "immediate", withheld: "send" } as never);
+  expect(d.trace).toContain('immediate "no trap"');
+  // the box holds exactly the message: the next Send presses Enter, and types nothing again
+  d.trace.length = 0;
+  await claudeQueue(d, 2, "no trap");
+  await d.drained();
+  expect(d.trace.filter((line) => /^(text|keys|submit-result)/.test(line))).toEqual(["keys Enter went", "submit-result ok"]);
+});
+
+it("presses no Enter alone over a queued message that ends in an @file typed in Claude's box", async () => {
+  const d = pane({ agent: "claude", status: "working", screen: claudeBox("read @notes.md"), currentLifetime: () => "life", confirms: true });
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  await claudeQueue(d, 1, "read @notes.md");
+  await d.drained();
+  expect(d.trace).not.toContain("keys Enter went");
+});
+
+// at rest, where a command is typed at once rather than queued behind the turn
+it.each([["a slash command whose menu may have moved", "/co", "idle"], ["a message ending in a backslash", "C:\\temp\\", "working"]] as const)("presses no Enter alone over %s typed in Claude's box", async (_name, text, status) => {
+  const d = pane({ agent: "claude", status, screen: claudeBox(text), currentLifetime: () => "life", confirms: true });
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  await claudeQueue(d, 1, text);
+  await d.drained();
+  expect(d.trace).not.toContain("keys Enter went");
+});
+
+it("refuses a Send now over a box whose colours could not be verified as a draft, not as one that changed", async () => {
+  const d = pane({ agent: "claude", status: "idle", screen: claudeBox("still here"), read: coldColours, currentLifetime: () => "life", confirms: true });
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  const frames: Record<string, unknown>[] = [];
+  const page = d.page as unknown as { send: (value: string) => number };
+  const send = page.send;
+  page.send = (value) => { frames.push(JSON.parse(value) as Record<string, unknown>); return send(value); };
+  await claudeQueue(d, 1, "still here", "hold");
+  await d.drained();
+  const held = (frames.find((frame) => frame.type === "submit-result")!.pending as { id: string }).id;
+  await d.delivery.pendingFrames["pending-action"](d.page, { type: "pending-action", id: 2, pane_id: "p", pending_id: held, action: "steer" } as never);
+  await d.drained();
+  expect(JSON.stringify(frames)).toContain("input box is not empty");
+  expect(JSON.stringify(frames)).not.toContain("changed while it was read");
+  expect(d.trace).not.toContain("keys Enter went");
+});
+
+it("takes plain rows without verified colours for a delivery's own Enter, never for a later Send it", async () => {
+  pane({ agent: "claude", status: "idle", screen: claudeBox("no frame yet"), read: coldColours });
+  await foregroundChoice("p");
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  expect(await claudeInputReady("p", 60, { pasted: "no frame yet" })).toBe(true);
+  expect(await claudeInputReady("p", 60, { pasted: "no frame yet", withheld: true })).toBe(false);
 });

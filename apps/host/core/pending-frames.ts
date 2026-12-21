@@ -411,6 +411,12 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           const answer = await reply;
           const accepted = answer.pending ? pending.get(client, message.pane_id, answer.pending.id)?.message : undefined;
           if (answer.pending && !accepted) replayPendingOutcome(client, message.pane_id, answer.pending.id);
+          // the paste a queued Send typed into Claude's box, its Enter withheld: Send it and Take it back answer it
+          if (answer.withheld) {
+            let held = withheldConfirmations.get(client);
+            if (!held) { held = new Map(); withheldConfirmations.set(client, held); }
+            held.set(message.pane_id, { text: message.text, identity: answer.withheld.identity, pasted: answer.withheld.pasted });
+          }
           const refusal = answer.refusal;
           if (refusal && (refusal.draft || refusal.box !== null)) {
             let confirmations = draftConfirmations.get(client);
@@ -671,6 +677,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         const reply: SubmitReply = { ...full };
         delete reply.unannounced;
         delete reply.check;
+        delete reply.withheld;
         return reply.code === LAUNCH_GONE.code && message.launch_ended !== true ? { ...reply, code: TARGET_CHANGED.code } : reply;
       };
       const result = (reply: SubmitReply) => send(client, { type: "pending-result", id: message.id, pane_id: message.pane_id, pending_id: message.pending_id, ...known(reply) });

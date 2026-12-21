@@ -83,7 +83,9 @@ const isClient = (owner: PendingOwner): owner is Client => owner !== FIRST_MESSA
 /** a first message's lease is the delivering connection's, taken at each attempt: none is kept on the record */
 export type PendingItem = PendingRecord<PendingOwner, PendingLease | null>;
 export type SubmitReply = { ok: boolean; pending?: PendingMessage; sending_at?: string; code?: string; message?: string; /** the code-owned name of the check that refused (log only; never sent) */ check?: string; refusal?: { draft: string | null; box: string | null; identity: PendingIdentity };
-  unannounced?: true; keepTurnGate?: true };
+  unannounced?: true; keepTurnGate?: true;
+  /** a user's Claude send whose paste went in and whose Enter was withheld (submit_partial): what its Send it acts on (never sent) */
+  withheld?: { identity: PendingIdentity; pasted: string } };
 /**
  * A picker of the agent's own that has the input of an agent no reader knows (registry agentPickerWaits: Devin's or
  * Copilot's folder trust). herdr reports the agent at rest under it and says nothing when it is answered, so a queued

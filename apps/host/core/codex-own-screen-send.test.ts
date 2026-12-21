@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { HerdrError } from "../herdr/client.ts";
+import { ovisWriter } from "../terminal/input-ledger.ts";
 import { codexBoxHolds, createSubmitText, IMAGE_MENTION } from "./composer.ts";
 
 /**
@@ -337,4 +338,67 @@ it("does not take another draft for this message: a message with doubled spaces 
   pasting("[Image #1] words of someone else", () => false);
   expect(await submit()("w:p1", IMG, IMG, Date.now()).catch((error: unknown) => error)).toBeUndefined();
   expect(enters()).toEqual([]);
+});
+
+it("presses Enter alone when Codex's box already holds exactly the message (a paste whose Enter was withheld)", async () => {
+  screen = stripVTControlCharacters(readFileSync(new URL("../../web/src/lib/fixtures-input-rows/codex-0.167.0/composer-ultra-draft-100.ansi", import.meta.url), "utf8"));
+  colored = readFileSync(new URL("../../web/src/lib/fixtures-input-rows/codex-0.167.0/composer-ultra-draft-100.ansi", import.meta.url), "utf8");
+  const sendText = (text: string) => createSubmitText({
+    options: { submitDelayMs: 0, codexEnterConfirm: false }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+    SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+  })("w:p1", text, text, Date.now(), false).catch((error: unknown) => error);
+  expect(await sendText("some words  typed here")).toBeUndefined();
+  expect(typed().map((call) => [call.method, call.params["keys"] ?? call.params["text"]])).toEqual([["pane.send_keys", ["Enter"]]]);
+  // other or longer words in the box are still the user's draft: refused, nothing pressed
+  calls = [];
+  expect(await sendText("some words typed here and more")).toMatchObject({ code: "input_draft" });
+  expect(typed()).toEqual([]);
+});
+
+it("never presses Enter alone for a Codex draft that goes on under its first row", async () => {
+  // the first row is the chat message, but the draft has more: its Enter would send all of it
+  screen = "» some words typed here\n  and a second line the chat never had\n\n  GPT-6.1-Sol ultra · /home/tester0/work\n";
+  colored = "\u001b[0m\u001b[1m\u001b[38;2;186;130;255m»\u001b[0m some words typed here\n  and a second line the chat never had\n\n  \u001b[0m\u001b[38;2;246;226;183mGPT-6.1-Sol ultra\u001b[0m · /home/tester0/work\n";
+  const sendText = (text: string) => createSubmitText({
+    options: { submitDelayMs: 0, codexEnterConfirm: false }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+    SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+  })("w:p1", text, text, Date.now(), false).catch((error: unknown) => error);
+  expect(await sendText("some words typed here")).toMatchObject({ code: "input_draft" });
+  expect(typed()).toEqual([]);
+});
+
+/** Codex's composer holding `words`, typed (the terminal's own colour) or as a dim placeholder */
+const composerWith = (words: string, dim = false): void => {
+  screen = `» ${words}\n\n  GPT-6.1-Sol ultra · /home/tester0/work\n`;
+  colored = `\u001b[0m\u001b[1m\u001b[38;2;186;130;255m»\u001b[0m ${dim ? "\u001b[2m" : ""}${words}\u001b[0m\n\n  \u001b[0m\u001b[38;2;246;226;183mGPT-6.1-Sol ultra\u001b[0m · /home/tester0/work\n`;
+};
+const sendWords = (submission?: Parameters<ReturnType<typeof createSubmitText>>[6]) => createSubmitText({
+  options: { submitDelayMs: 0, codexEnterConfirm: false }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+  SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+})("w:p1", "some words typed here", "some words typed here", Date.now(), false, undefined, submission).catch((error: unknown) => error);
+
+it("takes no Enter-only send over a dim placeholder that reads as the message", async () => {
+  composerWith("some words typed here", true);
+  expect(await sendWords()).toBeUndefined();
+  expect(typed().map((call) => call.method)).toEqual(["agent.prompt"]);
+});
+
+it("presses no Enter when words are typed after the box was read", async () => {
+  composerWith("some words typed here");
+  let coloured = false, after = 0;
+  onCall = (call) => {
+    if (call.method !== "pane.read") return;
+    if (call.params["format"] === "ansi") coloured = true;
+    else if (coloured && ++after === 3) composerWith("some words typed here and more");
+  };
+  expect(await sendWords()).toMatchObject({ code: "input_draft" });
+  expect(typed()).toEqual([]);
+});
+
+it("presses no Enter when words are typed while the writer's own target check runs", async () => {
+  composerWith("some words typed here");
+  const confirm = async (): Promise<boolean> => { composerWith("some words typed here and more"); return true; };
+  const writer = { ...ovisWriter("composer"), targetGuard: { confirm, stillCurrent: () => true, refusal: () => undefined } };
+  expect(await sendWords({ writer })).toMatchObject({ code: "input_draft" });
+  expect(typed()).toEqual([]);
 });
