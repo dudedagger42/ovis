@@ -264,7 +264,7 @@ export function accountSessionChanged(): Promise<void> {
 
 if (typeof window !== "undefined") {
   window.addEventListener(ACCOUNT_SIGN_OUT_EVENT, purgeConversationStore);
-  window.addEventListener(ACCOUNT_SESSION_EVENT, accountSessionChanged);
+  window.addEventListener(ACCOUNT_SESSION_EVENT, () => { void accountSessionChanged(); });
   // for as long as the page lives: a sign-out in another tab reaches this one's store
   watchAccountWrites();
   void accountSessionChanged();
