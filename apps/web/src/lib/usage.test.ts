@@ -42,6 +42,13 @@ describe("usage meters", () => {
     expect(composerUsage(accounts, "codex", [], [])?.account).toBe("c@x");
   });
 
+  it("guesses no Claude account while a second one is only hidden, and finds a key All PCs merged away", () => {
+    const two = [provider("claude", [window(10)], "a@x"), provider("claude", [window(84)], "b@x")];
+    expect(composerUsage(two, "claude", [], ["claude:b@x"])).toBeUndefined();
+    const merged = [{ ...two[0]!, sourceKeys: ["claude:a@x", "claude:uuid-remote"] }, two[1]!];
+    expect(composerUsage(merged, "claude", [], [], undefined, "manual", "session", NOW, "claude:uuid-remote")?.account).toBe("a@x");
+  });
+
   it("finds a merged entry by the key of the source it took the key from", () => {
     const local = { ...provider("claude", [window(10)], "a@x"), same_account: "tag" };
     const hub = { ...provider("claude", [window(30)], "a@x"), key: "claude:hub-a", same_account: "tag" };

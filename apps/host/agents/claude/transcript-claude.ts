@@ -131,6 +131,8 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
   if (processes.length > 1) throw new ConversationUnavailable("no_session_id");
   const only = processes.length === 1 ? processes[0] : undefined;
   let processDir: string | null = null;
+  // true when the pane's store could not be verified and the server's stands in: it names no account
+  let fallback = false;
   // the folder under projects/ the process's CLAUDE_CODE_PROJECT_DIR_NAME names, read with its store
   let projectName: string | null = null;
   try {
@@ -138,7 +140,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
     // one reported (#3931). herdr-core names the leader alone, and an empty jobClaude may be two Claudes: no hint there
     if (only) {
       const argv = only.argv ?? [only.argv0 ?? only.name ?? ""];
-      processDir = await processClaudeConfigDir(only.pid, argv, home);
+      processDir = await processClaudeConfigDir(only.pid, argv, home, undefined, undefined, () => { fallback = true; });
       projectName = await processClaudeProjectName(only.pid, argv, home);
     } else if (processes.length === 0 && capabilities().foreground === "job") {
       const hinted = await hintedClaudeSource(facts?.foreground_processes ?? []);
@@ -165,7 +167,7 @@ async function transcriptSource(paneId: string, known?: KnownProcesses, onProces
   } else if (!reported) {
     session = live;
   }
-  return { home, session, live, configDir, storeKnown: Boolean(processDir), projectName, pid: only?.pid, foreground: attach === null ? live : attach.session };
+  return { home, session, live, configDir, storeKnown: Boolean(processDir) && !fallback, projectName, pid: only?.pid, foreground: attach === null ? live : attach.session };
 }
 
 /**
