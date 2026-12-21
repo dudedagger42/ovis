@@ -18,6 +18,7 @@ let calls: { method: string; params: Record<string, unknown> }[];
 let screen: string;
 let colored: string | undefined;
 let agent: string;
+let readsFail = false;
 let onCall: ((call: { method: string; params: Record<string, unknown> }) => void) | undefined;
 
 const recorded = (name: string): string => stripVTControlCharacters(readFileSync(new URL(`../../web/src/lib/fixtures-input-rows/codex/${name}.ansi`, import.meta.url), "utf8"));
@@ -28,6 +29,7 @@ beforeEach(() => {
   calls = [];
   colored = undefined;
   agent = "codex";
+  readsFail = false;
   onCall = undefined;
   socketBefore = process.env["HERDR_SOCKET"];
   const socket = join(root, "herdr.sock");
@@ -49,6 +51,7 @@ beforeEach(() => {
           : request.method === "pane.read" ? { read: { text: request.params?.["format"] === "ansi" ? colored ?? screen : screen } }
           : request.method === "pane.scroll_info" ? { scroll: { offset: 0, max: 0 } }
           : {};
+        if (readsFail && request.method === "pane.read") { socket.end(`${JSON.stringify({ id: request.id, error: { code: "pane_not_found", message: "gone" } })}\n`); return; }
         socket.end(`${JSON.stringify({ id: request.id, result })}\n`);
       },
     },
@@ -63,7 +66,7 @@ afterEach(() => {
 });
 
 const submit = () => createSubmitText({
-  options: { submitDelayMs: 0, codexEnterPollMs: 0 }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+  options: { submitDelayMs: 0, codexEnterPollMs: 0, codexEnterConfirm: true }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
   SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
 });
 const typed = () => calls.filter((call) => ["agent.prompt", "pane.send_text", "pane.send_keys"].includes(call.method));
@@ -195,4 +198,26 @@ it("reads the box from the plain screen alone, as recorded from Codex 0.179 on W
   };
   expect(await sendLong()).toBeUndefined();
   expect(enters()).toHaveLength(1);
+});
+
+it("answers a Codex send as sent when the box cannot be read, and never types it again", async () => {
+  pasting("[Pasted Content 4200 chars]", () => false);
+  const base = onCall;
+  onCall = (call) => {
+    base?.(call);
+    if (call.method === "agent.prompt") readsFail = true;
+  };
+  expect(await sendLong()).toBeUndefined();
+  expect(enters()).toEqual([]);
+  expect(calls.filter((call) => call.method === "pane.send_text")).toEqual([]);
+});
+
+it("leaves the Enter check off where it is not asked for (not Windows)", async () => {
+  pasting("[Pasted Content 4200 chars]", () => false);
+  const off = createSubmitText({
+    options: { submitDelayMs: 0, codexEnterPollMs: 0, codexEnterConfirm: false }, lastTyped: new Map(), attachments: new Map(), terminalAttach: async () => false,
+    SUBMIT_DEADLINE_MS: 20_000, TYPED_SETTLE_MS: 0, DRAFT_CLEAR_WAIT_MS: 0, DRAFT_CLEAR_POLL_MS: 0, SUBMIT_DELAY_MS: 0,
+  });
+  expect(await off("w:p1", longMessage, longMessage, Date.now()).catch((error: unknown) => error)).toBeUndefined();
+  expect(enters()).toEqual([]);
 });

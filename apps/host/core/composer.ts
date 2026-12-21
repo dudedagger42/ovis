@@ -600,7 +600,7 @@ interface Submission {
 
 export function createSubmitText({ currentLifetime, options, lastTyped, attachments, terminalAttach, SUBMIT_DEADLINE_MS, TYPED_SETTLE_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS, SUBMIT_DELAY_MS }: {
   currentLifetime?: () => string | undefined;
-  options: { submitDeadlineMs?: number; submitDelayMs?: number; codexEnterPollMs?: number; submitWait?: ((ms: number) => Promise<void>) | undefined; ompReportPollMs?: number; ompStartupMs?: number; openCodeStateDir?: string };
+  options: { submitDeadlineMs?: number; submitDelayMs?: number; codexEnterPollMs?: number; codexEnterConfirm?: boolean; submitWait?: ((ms: number) => Promise<void>) | undefined; ompReportPollMs?: number; ompStartupMs?: number; openCodeStateDir?: string };
   lastTyped: Map<string, number>;
   attachments: ReadonlyMap<string, { cols: number }>;
   terminalAttach: () => Promise<boolean>;
@@ -720,18 +720,26 @@ export function createSubmitText({ currentLifetime, options, lastTyped, attachme
      * Codex's paste handling can swallow the Enter that follows a long paste on Windows (codex 0.179): its box then shows
      * the message, or `[Pasted Content N chars]`, and nothing is submitted. After the Enter, read the box; while it still
      * holds this send (and only then), press Enter again, up to CODEX_ENTER_RETRIES times. A box with another draft, a
-     * Codex screen of its own, or a screen without colour gets no Enter. A box that still holds the send after the last
+     * Codex screen of its own gets no Enter. Only on Windows (`codexEnterConfirm`), where the swallowed Enter was seen.
+     * Past the first Enter the message is sent: a failed read or re-press (the pane or Codex gone) answers as sent, never as
+     * an error, which would keep the draft for a second send or fall through to the paste fallback. A box that still holds the send after the last
      * retry answers pasted_not_sent, so the browser keeps its draft.
      */
     const confirmCodexEnter = async (message: string): Promise<void> => {
-      if (fromTerminal) return;
+      if (fromTerminal || !(options.codexEnterConfirm ?? process.platform === "win32")) return;
       const poll = options.codexEnterPollMs ?? CODEX_ENTER_POLL_MS;
       for (let round = 0; ; round++) {
-        await (options.submitWait ? options.submitWait(poll) : Bun.sleep(poll));
-        if (await codexBoxHolds(paneId, message) !== "mine") return;
+        let holds: boolean;
+        try {
+          await (options.submitWait ? options.submitWait(poll) : Bun.sleep(poll));
+          holds = await codexBoxHolds(paneId, message) === "mine";
+        } catch { return; }
+        if (!holds) return;
         if (round >= CODEX_ENTER_RETRIES) throw new HerdrError("pasted_not_sent", PASTED_NOT_SENT_MESSAGE);
-        authorize();
-        await inputController.sendKeys(activeWriter, paneId, ["Enter"], { guard: mayType, confirm: codexTarget ? confirmTarget : undefined }).catch(refusal);
+        try {
+          authorize();
+          await inputController.sendKeys(activeWriter, paneId, ["Enter"], { guard: mayType, confirm: codexTarget ? confirmTarget : undefined });
+        } catch { return; }
       }
     };
     /**
