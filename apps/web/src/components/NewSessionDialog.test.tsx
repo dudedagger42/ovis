@@ -20,6 +20,7 @@ describe("NewSessionDialog", () => {
   // what the stubbed PC answers: the agents it offers and the Claude sign-ins it lists, and the create requests it got
   let agentsAnswer: unknown[] = [];
   let accountsAnswer: unknown = {};
+  let accountsReply: (() => Promise<Response>) | null = null;
   let requests: { path: string; body: { agent?: { kind: string; args?: string[]; account?: string } } }[] = [];
   let pullRequest: boolean;
   let gitResolved: ReturnType<typeof Promise.withResolvers<void>>;
@@ -60,6 +61,7 @@ describe("NewSessionDialog", () => {
       { kind: "codex", label: "Codex" }, { kind: "dsh-tui", label: "DeepSeek Harness" }, { kind: "pi", label: "pi" },
     ];
     accountsAnswer = {};
+    accountsReply = null;
     requests = [];
     spyOn(globalThis, "fetch").mockImplementation(
       Object.assign(
@@ -71,7 +73,7 @@ describe("NewSessionDialog", () => {
           }
           if (url.includes("/agent/commands")) return Response.json({ commands: [] });
           if (url.includes("/agents/catalog")) return Response.json({ agents: [] });
-          if (url.includes("/agent-accounts")) return Response.json(accountsAnswer);
+          if (url.includes("/agent-accounts")) return accountsReply ? accountsReply() : Response.json(accountsAnswer);
           if (url.includes("/agents")) return Response.json({ agents: agentsAnswer });
           if (url.includes("/workspace/git-resolve")) {
             gitResolved.resolve();
@@ -449,6 +451,62 @@ describe("NewSessionDialog", () => {
       accountsAnswer = two;
       await open();
       expect(document.querySelector("#new-session-account")).toBeNull();
+    });
+
+    const remembering = (): void => {
+      window.localStorage.setItem("ovis:new-session-agent", "claude");
+      window.localStorage.setItem("ovis:new-session-account:pc1", "claude:uuid-b");
+      agentsAnswer = claude;
+    };
+    const submitButton = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>("button.new-session-submit")!;
+
+    it("holds a launch until the list arrives when an account is remembered, then starts under it", async () => {
+      remembering();
+      const list = Promise.withResolvers<Response>();
+      accountsReply = () => list.promise;
+      await open();
+      expect(submitButton().disabled).toBeTrue();
+      await start();
+      expect(requests).toHaveLength(0);
+      await act(async () => {
+        list.resolve(Response.json(two));
+        for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+      });
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude", account: "claude:uuid-b" });
+    });
+
+    it("starts under the default when the list cannot be read", async () => {
+      remembering();
+      accountsReply = async () => Response.json({ error: { code: "internal", message: "no" } }, { status: 500 });
+      await open();
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude" });
+    });
+
+    it("stops waiting for a list that never arrives", async () => {
+      remembering();
+      accountsReply = () => new Promise<Response>(() => undefined);
+      const real = page.window.setTimeout.bind(page.window);
+      let giveUp: (() => void) | undefined;
+      spyOn(window, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
+        if (ms !== 5_000) return real(run, ms);
+        giveUp = run;
+        return 0;
+      }) as unknown as typeof window.setTimeout);
+      await open();
+      expect(submitButton().disabled).toBeTrue();
+      await act(async () => giveUp!());
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude" });
+    });
+
+    it("restores no account while the picker is hidden", async () => {
+      remembering();
+      accountsAnswer = { claude: [two.claude[1]] };
+      await open();
+      await start();
+      expect(requests[0]!.body.agent).toEqual({ kind: "claude" });
     });
 
     it("remembers the account for this PC, preselects it next time, and falls back to Default when it is gone", async () => {

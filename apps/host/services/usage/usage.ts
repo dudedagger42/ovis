@@ -630,22 +630,25 @@ export interface LocalClaudeAccount {
 
 /**
  * The Claude Code accounts signed in on this PC itself (its default home and every config directory the usage list
- * reads), each once, read from the files without asking any provider. A home whose sign-in cannot be read is left out,
- * and so is a sign-in that names no account, or one account signed in in more than one home: neither can be told by a key.
+ * reads), each once, read from the files without asking any provider. A home whose sign-in cannot be read lists no
+ * account of its own, though it counts as a home of the account it names, as localSignInPlace counts it; left out too is a sign-in that names no account, or one account signed in in more than one home: neither can be told by a key.
  */
 export async function localClaudeAccounts(ctx: UsageContext): Promise<LocalClaudeAccount[]> {
   const tokens = new Set<string>();
-  const places = new Map<string, { label: string | null; homes: number }>();
+  const places = new Map<string, { label: string | null; homes: number; readable: boolean }>();
   for (const found of await claude.signIns(ctx)) {
-    if ("locked" in found || !found.account || found.account.localOnly || tokens.has(found.token)) continue;
-    tokens.add(found.token);
+    const locked = "locked" in found;
+    if (!locked) {
+      if (tokens.has(found.token)) continue;
+      tokens.add(found.token);
+    }
+    if (!found.account || found.account.localOnly) continue;
     const key = accountKey("claude", found.account, found.source);
-    const seen = places.get(key);
-    if (seen) seen.homes += 1;
-    else places.set(key, { label: found.account.label ?? null, homes: 1 });
+    const seen = places.get(key) ?? { label: found.account.label ?? null, homes: 0, readable: false };
+    places.set(key, { label: seen.label, homes: seen.homes + 1, readable: seen.readable || !locked });
   }
   // one account signed in in several homes (each its own token) is left out: which home is meant cannot be told (localSignInPlace)
-  return [...places].filter(([, place]) => place.homes === 1).map(([key, place]) => ({ key, label: place.label }));
+  return [...places].filter(([, place]) => place.homes === 1 && place.readable).map(([key, place]) => ({ key, label: place.label }));
 }
 
 /**

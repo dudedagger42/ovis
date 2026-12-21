@@ -147,8 +147,13 @@ export function createPanesRequests(http: HostHttp) {
 
   /** The Claude Code sign-ins of that PC a new session may start under (the account picker); none on a PC whose bridge predates the route */
   async function fetchAgentAccounts(machineId = "local"): Promise<AgentAccounts> {
-    const answer = await getJson<Partial<AgentAccounts>>(machinePath(machineId, "workspace/agent-accounts"));
-    return { claude: Array.isArray(answer.claude) ? answer.claude : [] };
+    try {
+      const answer = await getJson<Partial<AgentAccounts>>(machinePath(machineId, "workspace/agent-accounts"));
+      return { claude: Array.isArray(answer.claude) ? answer.claude : [] };
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      return { claude: [] };
+    }
   }
 
   async function fetchAgentCatalog(machineId = "local", signal?: AbortSignal, recheck = false): Promise<AgentCatalogResponse> {

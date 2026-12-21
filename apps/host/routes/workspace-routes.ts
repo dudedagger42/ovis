@@ -87,7 +87,7 @@ const accountContext = () => ({ ...systemUsageContext(), home: homedir(), env: p
  * launch field) and answered as the environment that starts Claude under it. The browser names a key, never a folder.
  * An agent that is not Claude, or a key no sign-in here has now: 400 unknown_account.
  */
-async function accountOf(agent: AgentPayload | undefined, local: boolean, requested?: unknown): Promise<{ env: Record<string, string> } | Response> {
+async function accountOf(agent: AgentPayload | undefined, local: boolean): Promise<{ env: Record<string, string> } | Response> {
   if (agent === undefined || agent.account === undefined) return { env: {} };
   const { account } = agent;
   delete agent.account;
@@ -96,9 +96,9 @@ async function accountOf(agent: AgentPayload | undefined, local: boolean, reques
   if (agent.kind !== "claude" || typeof account !== "string") return badRequest("unknown_account", "account must be the key of a Claude Code sign-in this PC lists, with agent.kind claude");
   const env = await claudeAccountEnv(accountContext(), account);
   if (env === "unknown") return badRequest("unknown_account", "This PC lists no Claude Code sign-in with that key now. Refresh and choose again.");
-  // the default home sets nothing, which a CLAUDE_CONFIG_DIR the server or the request names would override: empty means ~/.claude (claude-store.ts)
-  const named = accountContext().env["CLAUDE_CONFIG_DIR"] !== undefined || (isJsonObject(requested) && requested["CLAUDE_CONFIG_DIR"] !== undefined);
-  return { env: Object.keys(env).length === 0 && named ? { CLAUDE_CONFIG_DIR: "" } : env };
+  // the default home has no folder to name, and the pane may inherit one (the request, this server, herdr, the terminal's
+  // login shell): empty always overrides it, and means ~/.claude (claude-store.ts)
+  return { env: Object.keys(env).length === 0 ? { CLAUDE_CONFIG_DIR: "" } : env };
 }
 
 async function readOpenWorkspaces(readConversation?: SessionConversationReader): Promise<OpenWorkspaceContext[]> {
@@ -390,7 +390,7 @@ export async function handleWorkspaceRequest(request: Request, url: URL, pathnam
     const fault = agentFault(payload.agent);
     if (fault !== null) return badRequest("invalid_agent", fault);
     // the account's config folder joins the request's env; for the one name the account wins
-    const account = await accountOf(payload.agent as AgentPayload | undefined, localFolders && hcMachine() === null, payload.env);
+    const account = await accountOf(payload.agent as AgentPayload | undefined, localFolders && hcMachine() === null);
     if (account instanceof Response) return account;
     const env = Object.keys(account.env).length === 0 ? payload.env : { ...(payload.env as Record<string, string> | undefined), ...account.env };
     const messageFault = firstMessageFault(payload.first_message, payload.agent);

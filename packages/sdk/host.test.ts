@@ -58,3 +58,11 @@ describe("one host over an injected transport", () => {
     expect(second.calls[0]!.path).toBe("/api/machines/b/pane/commands?pane_id=p");
   });
 });
+
+it("lists no accounts where the PC has no such route, and passes any other failure on", async () => {
+  const refusal = (status: number) => Response.json({ error: { code: "nope", message: "no" } }, { status });
+  const { client } = fixture(refusal(404), refusal(500), refusal(403));
+  expect(await client.panes.fetchAgentAccounts("phone")).toEqual({ claude: [] });
+  await expect(client.panes.fetchAgentAccounts("phone")).rejects.toMatchObject({ status: 500 });
+  await expect(client.panes.fetchAgentAccounts("phone")).rejects.toMatchObject({ status: 403 });
+});

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { AgentController, SessionManager } from "../core/index.ts";
 import * as herdr from "../herdr/client.ts";
 import { handleWorkspaceRequest } from "./workspace-routes.ts";
+import { claudeAccountEnv, localClaudeAccounts } from "../services/usage/usage.ts";
+import { systemUsageContext } from "../services/usage/usage-system.ts";
 
 function fixture() {
   let runtime = "first";
@@ -184,10 +186,13 @@ describe("agent.account on a create request", () => {
     expect(launch.mock.calls[0]![1]).toEqual({ kind: "claude" });
   });
 
-  it("sets nothing for the default home, whose config is ~/.claude.json, and nothing without an account", async () => {
-    const defaultHome = await call("/api/workspace/create", { agent: { kind: "claude", account: "claude:uuid-default" } });
+  it.each(["/api/workspace/create", "/api/tab/create"])("%s clears an inherited CLAUDE_CONFIG_DIR for the default home, and sets nothing without an account", async (path) => {
+    const defaultHome = await call(path, { workspace_id: "w1", agent: { kind: "claude", account: "claude:uuid-default" } });
     expect(defaultHome.response.status).toBe(200);
-    expect(defaultHome.create.mock.calls[0]![0]).not.toHaveProperty("env");
+    // nothing here names one: herdr's or the terminal's own environment may, which this server cannot see
+    expect(defaultHome.create.mock.calls[0]![0]).toMatchObject({ env: { CLAUDE_CONFIG_DIR: "" } });
+    const bare = await call(path, { workspace_id: "w1", agent: { kind: "claude" } });
+    expect(bare.create.mock.calls[0]![0]).not.toHaveProperty("env");
     const none = await call("/api/workspace/create", { agent: { kind: "claude" }, env: { KEEP: "1" } });
     expect(none.create.mock.calls[0]![0]).toMatchObject({ env: { KEEP: "1" } });
   });
@@ -217,6 +222,18 @@ describe("agent.account on a create request", () => {
     const { response } = await call("/api/workspace/agent-accounts", null);
     const listed = (await response.json()) as { claude: { key: string }[] };
     expect(listed.claude.map((account) => account.key)).toEqual(["claude:uuid-default", "claude:uuid-b"]);
+  });
+
+  it("counts a locked sign-in as a home of its account, as the resolver does", async () => {
+    signIn(join(home, ".claude"), "uuid-a", "a@example.test", join(home, ".claude.json"));
+    // the default home keeps its sign-in in the keychain alone
+    rmSync(join(home, ".claude", ".credentials.json"));
+    const ctx = {
+      ...systemUsageContext(), home, platform: "darwin" as const, env: { USER: "me" },
+      keychain: async (service: string) => ({ status: service === "Claude Code-credentials" ? "locked" as const : "missing" as const }),
+    };
+    expect((await localClaudeAccounts(ctx)).map((account) => account.key)).toEqual(["claude:uuid-b"]);
+    expect(await claudeAccountEnv(ctx, "claude:uuid-a")).toBe("unknown");
   });
 
   it("lists nothing and refuses an account where the folders are another PC's", async () => {
