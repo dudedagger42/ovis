@@ -1357,6 +1357,19 @@ describe("a Claude process's store source", () => {
     expect(await processClaudeConfigDir(pid, [], home)).not.toBe(join(paneHome, ".claude"));
   });
 
+  it("says when the server's store stands in for a pane store it could not verify", async () => {
+    const pid = 4_190_001;
+    const home = tempDir();
+    claudeSessions.processDirs.set(`${pid}\0claude`, { read: { source: { state: "absent" }, legacy: null, home: join(home, "missing-pane-home") }, at: Date.now() });
+    try {
+      let fallbacks = 0;
+      await processClaudeConfigDir(pid, ["claude"], home, "linux", undefined, () => { fallbacks++; });
+      expect(fallbacks).toBe(1);
+    } finally {
+      claudeSessions.processDirs.delete(`${pid}\0claude`);
+    }
+  });
+
   it.skipIf(!NATIVE)("uses the server's override when the pane HOME store cannot be used", async () => {
     const home = tempDir();
     const override = tempDir();

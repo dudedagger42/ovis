@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { UsageReport } from "../../../../packages/protocol/protocol.ts";
@@ -13,6 +13,7 @@ import { installStatusline } from "../../agents/claude/statusline-install.ts";
 import { STALE_MS } from "../../agents/claude/statusline.ts";
 import { UsageLoginService } from "./usage-login.ts";
 import { claudeUsageKey } from "./usage-claude.ts";
+import * as usageRead from "./usage-read.ts";
 
 const NOW = Date.parse("2026-09-29T12:00:00Z");
 const HOUR = 3600_000;
@@ -2718,16 +2719,84 @@ describe("the usage key of a Claude config directory", () => {
       mkdirSync(join(root, ".claude-team2"));
       writeFileSync(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-home", emailAddress: "h@x" } }));
       writeFileSync(join(root, ".claude-team2", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-1", emailAddress: "a@x" } }));
-      expect(claudeUsageKey(join(root, ".claude-team2"), root)).toBe("claude:u-1");
-      expect(claudeUsageKey(join(root, ".claude"), root)).toBe("claude:u-home");
+      expect(claudeUsageKey(join(root, ".claude-team2"))).toBe("claude:u-1");
+      expect(claudeUsageKey(join(root, ".claude"))).toBe("claude:u-home");
       // CLAUDE_CONFIG_DIR=~/.claude reads ~/.claude/.claude.json: the same account agrees, another one cannot be told apart
       writeFileSync(join(root, ".claude", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-home" } }));
-      expect(claudeUsageKey(join(root, ".claude"), root)).toBe("claude:u-home");
+      expect(claudeUsageKey(join(root, ".claude"))).toBe("claude:u-home");
       writeFileSync(join(root, ".claude", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-named", emailAddress: "n@x" } }));
-      expect(claudeUsageKey(join(root, ".claude"), root)).toBeNull();
+      expect(claudeUsageKey(join(root, ".claude"))).toBeNull();
       // read again once the file changes
       writeFileSync(join(root, ".claude-team2", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-22", emailAddress: "b@x" } }));
-      expect(claudeUsageKey(join(root, ".claude-team2"), root)).toBe("claude:u-22");
+      expect(claudeUsageKey(join(root, ".claude-team2"))).toBe("claude:u-22");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the account file of another home's ~/.claude beside it, not inside it", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      mkdirSync(join(root, "other", ".claude"), { recursive: true });
+      writeFileSync(join(root, "other", ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-other" } }));
+      expect(claudeUsageKey(join(root, "other", ".claude"))).toBe("claude:u-other");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a file again when one of the same size and mtime replaces it", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      const dir = join(root, ".claude-x");
+      const config = join(dir, ".claude.json");
+      const at = new Date("2026-01-01T00:00:00Z");
+      mkdirSync(dir);
+      writeFileSync(config, JSON.stringify({ oauthAccount: { accountUuid: "u-1" } }));
+      utimesSync(config, at, at);
+      expect(claudeUsageKey(dir)).toBe("claude:u-1");
+      writeFileSync(`${config}.next`, JSON.stringify({ oauthAccount: { accountUuid: "u-2" } }));
+      utimesSync(`${config}.next`, at, at);
+      renameSync(`${config}.next`, config);
+      expect(claudeUsageKey(dir)).toBe("claude:u-2");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not remember a read that failed", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      const dir = join(root, ".claude-x");
+      mkdirSync(dir);
+      writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-1" } }));
+      {
+        using _read = spyOn(usageRead, "readText").mockReturnValue(null);
+        expect(claudeUsageKey(dir)).toBeNull();
+      }
+      expect(claudeUsageKey(dir)).toBe("claude:u-1");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("names no account where only one of a ~/.claude's two files cannot be told, or its own is signed out", () => {
+    const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
+    try {
+      const dir = join(root, ".claude");
+      const inner = join(dir, ".claude.json");
+      mkdirSync(dir);
+      writeFileSync(join(root, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "u-outer" } }));
+      writeFileSync(inner, JSON.stringify({ oauthAccount: { accountUuid: "u-inner" } }));
+      for (const failing of [inner, join(root, ".claude.json")]) {
+        const read = usageRead.readText;
+        using _read = spyOn(usageRead, "readText").mockImplementation((path) => path === failing ? null : read(path));
+        expect(claudeUsageKey(dir)).toBeNull();
+      }
+      writeFileSync(inner, "{ torn");
+      expect(claudeUsageKey(dir)).toBeNull();
+      writeFileSync(inner, JSON.stringify({}));
+      expect(claudeUsageKey(dir)).toBeNull();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -2737,11 +2806,11 @@ describe("the usage key of a Claude config directory", () => {
     const root = mkdtempSync(join(tmpdir(), "ovis-usage-key-"));
     try {
       mkdirSync(join(root, ".claude-x"));
-      expect(claudeUsageKey(join(root, ".claude-x"), root)).toBeNull();
+      expect(claudeUsageKey(join(root, ".claude-x"))).toBeNull();
       writeFileSync(join(root, ".claude-x", ".claude.json"), "{ not json");
-      expect(claudeUsageKey(join(root, ".claude-x"), root)).toBeNull();
+      expect(claudeUsageKey(join(root, ".claude-x"))).toBeNull();
       writeFileSync(join(root, ".claude-x", ".claude.json"), JSON.stringify({ oauthAccount: {} }));
-      expect(claudeUsageKey(join(root, ".claude-x"), root)).toBeNull();
+      expect(claudeUsageKey(join(root, ".claude-x"))).toBeNull();
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

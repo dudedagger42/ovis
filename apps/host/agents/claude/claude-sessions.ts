@@ -240,6 +240,7 @@ export async function processClaudeConfigDir(
   home = userHome(),
   platform: string = process.platform,
   table: () => Promise<ProcessRow[]> = recentProcessTable,
+  onFallback?: () => void,
 ): Promise<string | null> {
   const read = await processRead(pid, argv, home, platform, table);
   if (read.source.state === "ambiguous") throw new AmbiguousClaudeStore(pid);
@@ -250,6 +251,7 @@ export async function processClaudeConfigDir(
     try {
       if (await trustedClaudeHomeAncestors(paneHome) && await ownedClaudeDirectory(paneHome) && await ownedClaudeStore(store)) return store;
     } catch { /* an unverified pane store falls back to the server's configured store */ }
+    onFallback?.();
     return defaultClaudeConfigDir(home);
   }
   return read.legacy;

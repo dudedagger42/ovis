@@ -125,10 +125,10 @@ export function composerUsage(
   if (usageKey) {
     // the account the pane signs in as, also as a merged entry that took another source's key; never another account
     const own = providers.find((usage) => usage.key === usageKey);
-    return accounts.find((usage) => usage.key === usageKey || (own?.same_account !== undefined && usage.same_account === own.same_account));
+    return accounts.find((usage) => usage.key === usageKey || usage.sourceKeys?.includes(usageKey) || (own?.same_account !== undefined && usage.same_account === own.same_account));
   }
-  // Claude's server names the account; with several listed and none named, none is guessed
-  return providerId === "claude" && accounts.length > 1 ? undefined : accounts[0];
+  // Claude's server names the account; with several signed in (a hidden one too) and none named, none is guessed
+  return providerId === "claude" && mergeDuplicateUsage(providers).filter((usage) => usage.id === "claude").length > 1 ? undefined : accounts[0];
 }
 
 export function statusWindows(usage: ProviderUsage): UsageWindow[] {

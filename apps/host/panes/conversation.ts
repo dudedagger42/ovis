@@ -269,7 +269,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     if ((status === "working" && error.source !== "claude-transcript" && error.source !== "agy-transcript") || status === "blocked") throw error;
     const answer = await notBegun(error.source, `unwritten:${error.sessionId}`);
     // a Claude that has written nothing yet still runs as the account of its config dir
-    const usageKey = error.source === "claude-transcript" && error.configDir !== undefined ? claudeUsageKey(error.configDir, userHome()) : null;
+    const usageKey = error.source === "claude-transcript" && error.configDir !== undefined ? claudeUsageKey(error.configDir) : null;
     return usageKey === null ? answer : { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
   };
 
@@ -557,7 +557,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
     rememberClaudePreviewTarget(paneId, identity, resolved.path, answer);
     answer = withToldMode(answer, toldMode(paneId), identity);
     // the transcript is <config dir>/projects/<project>/<session>.jsonl: the config dir says which account this Claude is
-    const usageKey = claudeUsageKey(nodePath.dirname(nodePath.dirname(nodePath.dirname(resolved.path))), userHome());
+    const usageKey = claudeUsageKey(nodePath.dirname(nodePath.dirname(nodePath.dirname(resolved.path))));
     if (usageKey !== null && usageKey !== answer.metadata.usage_key) answer = { ...answer, metadata: { ...answer.metadata, usage_key: usageKey }, version: answerVersion(answer.version, usageKey) };
   }
   if (resolved.source === "claude-transcript" && identity !== null && answer.metadata.context) {
