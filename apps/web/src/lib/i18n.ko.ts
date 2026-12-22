@@ -513,7 +513,6 @@ const BASE: Record<string, string> = {
   // t3code ports (d)
   "Change PC": "PC 바꾸기",
   "Forget this PC": "이 PC 잊기",
-  "Selected": "선택됨",
   "Unsent text · {destination}": "보내지 않은 글 · {destination}",
   "Text you had not sent before herdr restarted. Copy it and paste it where you need it. Nothing here is sent.": "재시작 전에 보내지 못한 글입니다. 복사해서 필요한 곳에 붙여 넣으세요. 자동으로 보내지 않습니다.",
   "Put in message box adds this text to {destination}. Nothing is sent.": "입력창에 넣기를 누르면 {destination}에 글이 들어갑니다. 보내지는 않습니다.",
@@ -760,6 +759,16 @@ const BASE: Record<string, string> = {
   "Remaining": "남은 양",
   "Read usage from": "사용량 출처 PC",
   "All PCs": "모든 PC",
+  "Nothing here": "여기에는 아무것도 없습니다",
+  "Show hidden": "숨김 항목 표시",
+  "New folder": "새 폴더",
+  "New folder name": "새 폴더 이름",
+  "Something with that name is already here.": "같은 이름의 항목이 이미 있습니다.",
+  "That name cannot be a folder name.": "폴더 이름으로 쓸 수 없는 이름입니다.",
+  "No permission to make a folder here.": "여기에 폴더를 만들 권한이 없습니다.",
+  "This PC's bridge cannot make folders yet.": "이 PC의 브리지는 아직 폴더를 만들 수 없습니다.",
+  "The folder could not be made.": "폴더를 만들 수 없습니다.",
+  "Changes": "변경 사항",
 };
 
 export const KO_PARTS: Record<string, Record<string, string>> = {

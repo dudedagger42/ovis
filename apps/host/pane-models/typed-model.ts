@@ -142,9 +142,16 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       const refused = await sources.type("model" in change ? `/model ${change.model}` : `/effort ${change.effort}`, change);
       // the report `type` read last, right before the line went: a refusal the agent wrote until then is none of this change
       const refusedBefore = sources.refusal?.()?.id;
-      // the line may have gone: one look for the proof, and it is never typed again
-      if (refused?.code === "unconfirmed" && confirms(await reported(offered))) return;
-      if (refused?.code === "unconfirmed") throw new ModelChangeUnconfirmed(`${agent} may have taken the change; check its terminal`);
+      const throwRefusal = () => {
+        const refusal = sources.refusal?.();
+        if (refusal && refusal.id !== refusedBefore) throw new ModelChangeFailed(`${agent} refused the change: ${refusal.text}`);
+      };
+      // the line may have gone: one look for the proof or the agent's refusal, and it is never typed again
+      if (refused?.code === "unconfirmed") {
+        if (confirms(await reported(offered))) return;
+        throwRefusal();
+        throw new ModelChangeUnconfirmed(`${agent} may have taken the change; check its terminal`);
+      }
       if (refused) throw new ModelChangeFailed(notTyped[refused.code] ?? refused.message);
       const deadline = Date.now() + (sources.confirmMs ?? CONFIRM_MS);
       // the confirmation dialog this pick saw first, and whether it is settled: answered, or gone unanswered (the
@@ -155,8 +162,7 @@ export function typedModelControl(sources: TypedModelSources): ModelControl {
       let asking = false;
       for (;;) {
         if (confirms(await reported(offered))) return;
-        const refusal = sources.refusal?.();
-        if (refusal && refusal.id !== refusedBefore) throw new ModelChangeFailed(`${agent} refused the change: ${refusal.text}`);
+        throwRefusal();
         if (!settled && choice && sources.confirm) {
           const seen = await sources.confirm(choice.choice.label, card);
           settled = seen === null ? card !== null : seen.answered;
