@@ -72,8 +72,7 @@ describe("the notice of a draft moved to Recover unsent text", () => {
   it("names where the text went, on its own pane only, new for each move", () => {
     const owner = paneStorageId("m1", "p1");
     const [notice] = paneNoticeItems({ ...inputs(null), unsentMoved: 7 });
-    expect(notice).toMatchObject({ id: `${owner}:unsent-moved`, revision: "7", warning: true });
-    expect(String(notice!.text)).toContain("Recover unsent text");
+    expect(notice).toMatchObject({ id: `${owner}:unsent-moved`, revision: "7", warning: true, text: expect.stringContaining("Recover unsent text") });
     expect(paneNoticeItems({ ...inputs(null), unsentMoved: null })).toEqual([]);
   });
 });
