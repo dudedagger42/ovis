@@ -212,6 +212,47 @@ it("only uses Claude's hidden wrap spaces for the initial Enter on the same live
   expect(await claudeInputReady("p", 41, { pasted })).toBe(false);
 });
 
+const claudeBox = (typed: string) => `${"─".repeat(60)}\n❯ ${typed}\n${"─".repeat(60)}\n  ⏸ manual mode on`;
+
+it("waits for Claude to draw a first Enter's own paste, and never for any other text", async () => {
+  let reads = 0;
+  let late = 6;
+  pane({ agent: "claude", status: "idle" });
+  spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: claudeBox(++reads > late ? "sent later" : "sent") }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  expect(await claudeInputReady("p", 60, { pasted: "sent later" })).toBe(true);
+  reads = 0;
+  expect(await claudeInputReady("p", 60, { pasted: "sent later", withheld: true })).toBe(false);
+  late = Infinity;
+  expect(await claudeInputReady("p", 60, { pasted: "sent later" })).toBe(false);
+});
+
+it("presses no first Enter on a box emptied while it was waited for", async () => {
+  let reads = 0;
+  pane({ agent: "claude", status: "idle" });
+  spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: claudeBox(++reads > 6 ? "" : "sent later, and more") }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  expect(await claudeInputReady("p", 60, { pasted: "sent later" })).toBe(false);
+  expect(reads).toBeGreaterThan(6);
+});
+
+it("takes a first Enter's own paste however its rows broke, and never one with another word", async () => {
+  // rows broken short of the margin: only claudeBoxHoldsPaste accepts them
+  pane({ agent: "claude", status: "idle", screen: claudeBox("see /a/long/\n  path here") });
+  spyOn(herdr, "paneScrollInfo").mockResolvedValue(null);
+  await foregroundChoice("p");
+  expect(await claudeInputReady("p", 60, { pasted: "see /a/long/path here" })).toBe(true);
+  expect(await claudeInputReady("p", 60, { pasted: "see /a/long/path here", withheld: true })).toBe(false);
+  expect(await claudeInputReady("p", 60, { pasted: "see /a/long/path there" })).toBe(false);
+  // colors that could not be read with the box: its words may be Claude's grey suggestion
+  spyOn(herdr, "paneRead").mockImplementation(async ({ source }) => ({
+    text: source === "visible" ? "a previous viewport" : claudeBox("see /a/long/\n  path here"),
+  }) as Awaited<ReturnType<typeof herdr.paneRead>>);
+  expect(await claudeInputReady("p", 60, { pasted: "see /a/long/path here" })).toBe(false);
+});
+
 for (const panel of ["one", "tabs-first", "tabs-review"]) {
   it.each(["hold", "queue"] as const)(`keeps a %s row without typing into the drawn Claude Ask panel (${panel})`, async delivery => {
     const screen = Bun.stripANSI(readFileSync(new URL(`../fixtures/claude-ask-2.1.340-${panel}-120.ansi`, import.meta.url), "utf8"));

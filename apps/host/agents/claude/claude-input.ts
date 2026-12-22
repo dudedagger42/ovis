@@ -279,31 +279,6 @@ export function claudeFoldedPasteMatches(live: string, pasted: string): boolean 
 const CLAUDE_RIGHT_MARGIN = 2;
 
 /**
- * Claude Code 2.1.330 in a 41-column terminal can draw a plain paste in
- * 37-column chunks, hiding a space at either end of a chunk. A middle row
- * can then look two columns short. Only accept that layout when every row
- * matches the exact chunk of the original, including its indentation.
- * This additional check is only for the first Enter after a verified paste.
- */
-export function claudeWrappedPasteMatches(live: string, pasted: string): boolean {
-  // Restrict the column calculation to printable, single-width ASCII with
-  // individual word separators. Never erase a typed indent, tab or newline.
-  if (!/^[!-~]+(?: [!-~]+)+$/u.test(pasted)) return false;
-  const box = claudeInputBox(live);
-  if (!box || box === "clipped" || box.plain.length < 3 || !/^❯[ \u00a0]/u.test(box.plain[0]!)) return false;
-  const width = box.width - CLAUDE_RIGHT_MARGIN - 2;
-  if (width < 1 || Math.ceil(pasted.length / width) !== box.plain.length) return false;
-  let hidden = false;
-  for (const [index, row] of box.plain.entries()) {
-    if (index !== 0 && !row.startsWith("  ")) return false;
-    const chunk = pasted.slice(index * width, (index + 1) * width);
-    if (chunk.startsWith(" ")) hidden = true;
-    if (row.slice(2) !== chunk.trim()) return false;
-  }
-  return hidden;
-}
-
-/**
  * Whether Claude Code's box rows spell `text`: the one place that knows what Claude's layout and herdr's read of it
  * change. A row soft-wraps where the text reaches Claude's right margin, inside a word or at a space the wrap then
  * takes, and the next row is indented two columns. At the end, whitespace may be missing: herdr's read drops the
@@ -334,7 +309,10 @@ function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth:
       const wordWrap = charWrap || (index > 0 && firstWord.length > 0 && prevWidth + 1 + displayWidth(firstWord) > edge);
       const oneShort = index > 0 && row.length > 0 && prevWidth === edge - 1;
       for (const from of at) {
-        const starts = index === 0 ? [from] : text[from] === "\n" ? [from + 1]
+        // herdr's read drops the spaces and tabs that ended the row before a line break
+        const lineEnd = index === 0 ? null : /[ \t]*\n/y;
+        if (lineEnd) lineEnd.lastIndex = from;
+        const starts = index === 0 ? [from] : lineEnd!.test(text) ? [lineEnd!.lastIndex, ...(text[from] === " " && wordWrap ? [from, from + 1] : [])]
           : text[from] === " " ? (wordWrap ? [from, from + 1] : [])
             : charWrap || (oneShort && firstGraphemeWidth(text.slice(from)) === 2) ? [from] : [];
         for (const start of starts) if (text.startsWith(row, start)) next.add(start + row.length);
@@ -346,6 +324,35 @@ function rowsSpell(rows: readonly string[], widths: readonly number[], boxWidth:
     const rest = text.slice(from);
     return rest.trim() === "" && (!droppedColumn || rest.length > 0);
   });
+}
+
+/**
+ * Whether Claude Code's live box holds all of `pasted` and no other visible character: every row must follow the one
+ * before it in the text, and only whitespace where one row ends and the next begins may differ. That whitespace is
+ * layout: Claude takes a space at a wrap, may break a row short of the margin, and herdr's read drops the spaces that
+ * end a row. Inside a row, spaces count. A line break the text has where the row was full enough to have wrapped there
+ * is not proven, so it is false (rowsSpell reads those). A folded or clipped box is false. It cannot tell a grey
+ * suggestion from typed words, and line breaks, blank rows and indents may differ from the paste, so it is only for the
+ * first Enter after a paste, never for clearing a box or for a later Send it.
+ */
+export function claudeBoxHoldsPaste(live: string, pasted: string): boolean {
+  const box = claudeInputBox(live);
+  if (box === null || box === "clipped" || !box.plain[0]?.startsWith("❯") || foldedPlaceholder(box.plain.join("\n"))) return false;
+  const text = pasted.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ");
+  const blanks = (from: number): number => { while (from < text.length && text[from]!.trim() === "") from++; return from; };
+  let at = blanks(0);
+  if (at === text.length) return false;
+  let end = at;
+  let wrappable = false;
+  for (const [index, plain] of box.plain.entries()) {
+    const row = (index === 0 ? withoutIdePill(plain.slice(1)) : plain).replace(/\u00a0/g, " ").trim();
+    if (row === "") continue;
+    if (!text.startsWith(row, at) || (wrappable && text.slice(end, at).includes("\n"))) return false;
+    end = at + row.length;
+    at = blanks(end);
+    wrappable = displayWidth(plain.trimEnd()) >= box.width - CLAUDE_RIGHT_MARGIN - 1;
+  }
+  return at === text.length;
 }
 
 /** Whether `live` holds `over + pasted` after Claude echoes a Send anyway paste, as rowsSpell reads a box. */

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { stripVTControlCharacters } from "node:util";
-import { claudeRestoredDraft, claudeSendAnywayMatches, claudeWrappedPasteMatches } from "./claude-input.ts";
+import { claudeBoxHoldsPaste, claudeRestoredDraft, claudeSendAnywayMatches } from "./claude-input.ts";
 
 // Claude Code 2.1.351 as herdr reads it: typed rows start `❯` and a no-break space, continuation rows two spaces, and
 // no row reaches past two columns inside the rule. herdr's text read drops the spaces that end a row.
@@ -13,25 +13,6 @@ const typed = (first: string, ...more: string[]) => colored(`❯ ${first}`, ...
 const restoredForWrite = (screen: string, sent: string) => claudeRestoredDraft(plain(screen), screen, sent, true);
 
 describe("the pasted text read back from Claude's box", () => {
-  test("matches Claude 2.1.330's narrow paste only at the exact column breaks", () => {
-    const rule = "─".repeat(41);
-    const first = "meets the edge" + " x".repeat(11);
-    const second = "x ".repeat(18) + "x";
-    const third = "x ".repeat(17) + "x";
-    const last = "x x x x x x";
-    const sent = [first, second, third, last].join(" ");
-    const live = [rule, "❯ " + first, "  " + second, "  " + third, "  " + last, rule, "  ⏸ manual mode on"].join("\n");
-    expect(claudeWrappedPasteMatches(live, sent)).toBe(true);
-    expect(claudeWrappedPasteMatches(live, sent.replace("edge ", "edge  "))).toBe(false);
-    expect(claudeWrappedPasteMatches(live, sent.replace("edge ", "edge\n"))).toBe(false);
-    expect(claudeWrappedPasteMatches(live, sent + "x")).toBe(false);
-    expect(claudeWrappedPasteMatches(live.replace("edge", "edit"), sent)).toBe(false);
-    expect(claudeWrappedPasteMatches(live.replace("  " + last + "\n", "   " + last + "\n"), sent)).toBe(false);
-    expect(claudeWrappedPasteMatches(live.replace("  " + third + "\n", "  " + third.slice(2) + "\n"), sent)).toBe(false);
-    expect(claudeWrappedPasteMatches(live.replaceAll(rule, rule + "─"), sent)).toBe(false);
-    expect(claudeWrappedPasteMatches(live.slice(rule.length + 1), sent)).toBe(false);
-  });
-
   test("wraps a word at Claude's right margin, two columns inside the rule", () => {
     expect(restoredForWrite(typed("one two three four five", "six"), "one two three four five six")).not.toBeNull();
   });
@@ -79,6 +60,12 @@ describe("the pasted text read back from Claude's box", () => {
     }
   });
 
+  test("takes a space typed before a line break, which the read drops at the row's end", () => {
+    expect(restoredForWrite(typed("first part", "", "second part"), "first part \n\nsecond part")).not.toBeNull();
+    expect(restoredForWrite(typed("first part", "second part"), "first part \t\nsecond part")).not.toBeNull();
+    expect(restoredForWrite(typed("first part", "second part"), "first part second part")).toBeNull();
+  });
+
   test("still refuses an edit", () => {
     // a row cut short before the margin is a line break nobody sent
     expect(restoredForWrite(typed("run the", "tests"), "run the tests")).toBeNull();
@@ -98,5 +85,39 @@ describe("the pasted text read back from Claude's box", () => {
     expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  가"), `! echo ${"가".repeat(10)}`, "가")).toBe(true);
     expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  🏳️‍🌈"), `! echo ${"가".repeat(10)}`, "🏳️‍🌈")).toBe(true);
     expect(claudeSendAnywayMatches(box(`! echo ${"가".repeat(10)}`, "  b"), `! echo ${"가".repeat(10)}`, "b")).toBe(false);
+  });
+});
+
+describe("a box that holds a send's own paste", () => {
+  const holds = (screen: string, pasted: string) => claudeBoxHoldsPaste(plain(screen), pasted);
+  test("takes any whitespace where rows break, at any width", () => {
+    expect(holds(typed("first part", "", "second", "part"), "first part \n\nsecond part ")).toBe(true);
+    expect(holds(typed("see /a/long/", "path here"), "see /a/long/path here")).toBe(true);
+    expect(holds(typed("one", "two"), "one\r\ntwo")).toBe(true);
+    // `sixsix` would have ended exactly at the margin (28)
+    expect(holds(typed("one two three four fi", "sixsix"), "one two three four fi sixsix")).toBe(true);
+  });
+  test("refuses every other visible character, and spaces changed inside a row", () => {
+    expect(holds(typed("first part", "", "second part x"), "first part \n\nsecond part")).toBe(false);
+    expect(holds(typed("first part"), "first part \n\nsecond part")).toBe(false);
+    expect(holds(typed("x first part"), "first part")).toBe(false);
+    expect(holds(typed("run  the tests"), "run the tests")).toBe(false);
+    expect(holds(typed("foobar"), "foo bar")).toBe(false);
+    expect(holds(typed("[Pasted text #1 +3 lines]"), "[Pasted text #1 +3 lines]")).toBe(false);
+    expect(holds(typed(""), "hello")).toBe(false);
+    expect(holds(typed(""), " \n")).toBe(false);
+  });
+  test("takes a narrow box whose wraps hide spaces, never a line break where the row may have wrapped", () => {
+    // Claude Code 2.1.330 in a 41-column terminal
+    const rule = "─".repeat(41);
+    const rows = ["meets the edge" + " x".repeat(11), "x ".repeat(18) + "x", "x ".repeat(17) + "x", "x x x x x x"];
+    const sent = rows.join(" ");
+    const live = [rule, ...rows.map((row, index) => (index === 0 ? "❯ " : "  ") + row), rule, "  ⏸ manual mode on"].join("\n");
+    expect(claudeBoxHoldsPaste(live, sent)).toBe(true);
+    expect(claudeBoxHoldsPaste(live, sent.replace("edge ", "edge\n"))).toBe(false);
+    expect(claudeBoxHoldsPaste(live, `${rows[0]}\n${rows.slice(1).join(" ")}`)).toBe(false);
+    expect(claudeBoxHoldsPaste(live, sent + "x")).toBe(false);
+    expect(claudeBoxHoldsPaste(live.replace("edge", "edit"), sent)).toBe(false);
+    expect(claudeBoxHoldsPaste(live.slice(rule.length + 1), sent)).toBe(false);
   });
 });
