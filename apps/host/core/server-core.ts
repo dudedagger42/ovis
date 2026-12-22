@@ -16,8 +16,8 @@ import type { UsageService } from "../services/usage/usage.ts";
 import { claudeBoxReads, freeAgentInput, freeClaudeBox } from "./composer.ts";
 import { ovisWriter } from "../terminal/input-ledger.ts";
 import { claudeInputEmpty } from "../agents/claude/claude-input.ts";
-import { isCustomAgyStatusRow } from "../dialogs/agy.ts";
-import { promptBoxEmpty, promptBoxHintOnly } from "../agents/common/start-screen.ts";
+import { agyInputEmpty } from "../agents/agy/agy-input.ts";
+import { promptBoxEmpty } from "../agents/common/start-screen.ts";
 import { type Client, createConnections, type SocketData } from "./connections.ts";
 import { createInputLane } from "./input.ts";
 import { createLeaseFrames } from "./lease-frames.ts";
@@ -66,7 +66,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
 }) {
   const sidecar = typeof options.sidecar === "function" ? options.sidecar() : options.sidecar ?? (options.terminalAttach === undefined ? sidecarAvailable() : options.terminalAttach !== false);
   const sessions = new SessionManager(options.herdrIdentity);
-  const agents = new AgentController(options, sessions, shellAgents);
+  const agents = new AgentController(options, sessions, shellAgents, () => preferences.get().settings);
   const { terminalAttach, terminalAttachKnown } = sessions.attachSupport(options.terminalAttach, sidecar);
   const retryFor = options.attachRetryForMs ?? ATTACH_RETRY_FOR_MS;
   const heldRetry = options.attachHeldRetryMs ?? ATTACH_HELD_RETRY_MS;
@@ -77,13 +77,13 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
   let stopped = false;
   const nativeControl = process.platform === "win32" && capabilities().attach === "pty-cli" && options.terminalAttach === undefined
     ? (socket: string) => ping(socket).then(windowsControlBinary).catch(() => null) : undefined;
-  const { attachments, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
+  const { attachments, conversations, notifyConversation, notifyConversationDelta, reconcileOutput, closeAttachments, paneMoved, detachClaimed, dropClaims, releaseFit, sight, poke, drainOutput, terminalFrames } = createTerminalRegistry({ options, clients, stopped: () => stopped, terminalAttach, nativeControl, holdFor, heldRetry, retryFor, relookupFor, holdPending: (owner, paneId) => holdPending(owner, paneId), holdPendingPane: (paneId, fault) => holdPendingPane(paneId, fault), attached: (client, paneId) => attached(client, paneId), transcriptChanged: (paneId) => { void Promise.all([reconcilePiDeliveries(paneId), reconcileCodexDeliveries(paneId), reconcileAgyDeliveries(paneId)]); }, inputReady: (paneId) => drainPending(paneId), end: (client, reason) => end(client, reason) });
   const stopConversationDeltas = onConversationDelta(notifyConversationDelta);
 
   const { serialize, laneBusy, settleAfterTyping, lastTyped, typedInto, personTyped, inputFrames } = createInputLane({ TYPED_SETTLE_MS, KEY_SETTLE_MS, clients, sight, poke, terminalAttach, terminalAttachKnown, captureLifetime: sessions.captureLifetime, mayType: (client) => mayType(client), authorizeSocket: (client) => authorizeSocket(client) });
 
   const { pending, holdPending, holdPendingPane, movePendingPane, drainPending, pendingFrames, queueFirstMessage, askFirstMessage,
-    attached, resumeQueued, closeConnection, stopPending, reconcilePiDeliveries, reconcileCodexDeliveries } = agents.delivery({
+    attached, resumeQueued, closeConnection, stopPending, reconcilePiDeliveries, reconcileCodexDeliveries, reconcileAgyDeliveries } = agents.delivery({
     clients, devices, attachments, sight, serialize, laneBusy, lastTyped, typedInto, terminalAttach,
     authorizeSocket: client => authorizeSocket(client),
     deliverySnapshot: () => status.deliverySnapshot(),
@@ -117,7 +117,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       close: (client, code, reason) => socketHandlers.close(client as Parameters<typeof socketHandlers.close>[0], code, reason),
       scopeOf: (client, paneId, requestId) => pendingFrames.tasks.keyOf(client, paneId, requestId),
     }, order),
-    publish: (frame) => { nativeTasks.observe(frame.delegations); status.broadcastAll(frame); },
+    publish: (frame) => { nativeTasks.observe(frame.delegations, (id) => delegations.ending(id)); status.broadcastAll(frame); },
     now: () => Date.now(),
     newId: () => crypto.randomUUID(),
     schedule: (at, run) => {
@@ -212,20 +212,7 @@ export function createCore({ options, shellAgents, devices, preferences, usage, 
       if (agent === "omo") {
         try { return promptBoxEmpty((await paneRead({ paneId, source: "detection", format: "text" })).text, "❯"); } catch { return false; }
       }
-      if (agent === "agy") {
-        try {
-          const screen = (await paneRead({ paneId, source: "detection", format: "text" })).text;
-          const empty = promptBoxEmpty(screen, ">", "", isCustomAgyStatusRow);
-          if (empty !== false) return empty;
-          // a fresh Agy shows a grey hint in its box: its colors tell it from typed text. herdr's detection read drops
-          // them even as ansi, the visible screen keeps them (a scrolled view shows no box row of the same text: a draft).
-          // The colors are read last, after the text is read again unchanged: typing the hint's own words between the
-          // two reads leaves the text as it was but takes the grey away, which this last read sees
-          if ((await paneRead({ paneId, source: "detection", format: "text" })).text !== screen) return false;
-          const ansi = (await paneRead({ paneId, source: "visible", format: "ansi" })).text;
-          return promptBoxHintOnly(screen, ansi, ">");
-        } catch { return false; }
-      }
+      if (agent === "agy") return agyInputEmpty(paneId);
       if (agent !== "claude") return null;
       try { return claudeInputEmpty(...await claudeBoxReads(paneId)); } catch { return false; }
     },
