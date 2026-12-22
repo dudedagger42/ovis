@@ -1,0 +1,166 @@
+{
+  "formal/typing-lease.tla.ts": [
+    {
+      "name": "waiter-skips-the-fence",
+      "target": "apps/host/terminal/typing-lease.ts",
+      "before": "waiters.push(() => this.past(paneId, writer, go));\n    if (first)",
+      "after": "waiters.push(go);\n    if (first)",
+      "breaks": "noExclusionViolation"
+    }
+  ],
+  "formal/pending-turn-gate.tla.ts": [
+    {
+      "name": "stale-snapshot-ends-the-turn-wait",
+      "target": "apps/host/panes/pending-input.ts",
+      "before": "if (since === undefined || askedAt > since) this.read(paneId, status, askedAt);\n    else this.statuses.set(paneId, status);",
+      "after": "this.read(paneId, status, askedAt);",
+      "breaks": "queueWaitsForTurnEvidence"
+    },
+    {
+      "name": "queue-ignores-the-turn-gate",
+      "target": "apps/host/panes/pending-input.ts",
+      "before": "|| this.gates.has(paneId) || this.turns.has(paneId)\n",
+      "after": "|| this.turns.has(paneId)\n",
+      "breaks": "queueWaitsForTurnEvidence"
+    }
+  ],
+  "formal/check-slots.tla.ts": [
+    {
+      "name": "late-slots-overlap-the-tickets",
+      "target": "scripts/check/slot-ports.ts",
+      "before": "base + FIRST_SLOTS + 2 + QUEUE_TICKETS + (index - FIRST_SLOTS)",
+      "after": "base + FIRST_SLOTS + QUEUE_TICKETS + (index - FIRST_SLOTS)",
+      "breaks": "portLayoutDisjointAndBounded"
+    }
+  ],
+  "formal/mirror-scheduler.tla.ts": [
+    {
+      "name": "finish-forgets-the-queue",
+      "target": "apps/host/terminal/mirror-scheduler.ts",
+      "before": "    if (this.queued > 0) this.scheduleDrain();\n",
+      "after": "",
+      "breaks": "allWorkEventuallyDrains"
+    }
+  ],
+  "formal/relay-resume-policy.tla.ts": [
+    {
+      "name": "goes-on-after-direct-recovery",
+      "target": "packages/mux/relay-resume-policy.ts",
+      "before": "  if (last?.kind === \"direct\") return hello;\n",
+      "after": "",
+      "breaks": "policySafetyHolds"
+    }
+  ],
+  "formal/ws-submit-probe.tla.ts": [
+    {
+      "name": "insert-ignores-a-new-lease",
+      "target": "apps/web/src/lib/wsSubmit.ts",
+      "before": "if (ports.inputLease(paneId) !== lease) return { ok: false, code: \"input_not_ready\"",
+      "after": "if (false) return { ok: false, code: \"input_not_ready\"",
+      "breaks": "safetyInvariants"
+    }
+  ],
+  "formal/output-window.tla.ts": [
+    {
+      "name": "resumes-above-the-low-mark",
+      "target": "apps/host/terminal/output-window.ts",
+      "before": "if (this.pending <= OUTPUT_LOW_BYTES) this.blocked = false;",
+      "after": "if (this.pending < OUTPUT_HIGH_BYTES) this.blocked = false;",
+      "breaks": "noVerdictOrHysteresisViolation"
+    }
+  ],
+  "formal/output-deadlines.tla.ts": [
+    {
+      "name": "only-viewer-gets-the-short-pause",
+      "target": "apps/host/terminal/output-window.ts",
+      "before": "alone ? OUTPUT_PAUSE_ALONE_MAX_MS : OUTPUT_PAUSE_MAX_MS",
+      "after": "OUTPUT_PAUSE_MAX_MS",
+      "breaks": "honorsPauseAndStallDeadlines"
+    }
+  ],
+  "formal/delegations.tla.ts": [
+    {
+      "name": "loops-are-not-refused",
+      "target": "apps/host/core/delegations.ts",
+      "before": "        workers.push(entry.fromTerminal);\n",
+      "after": "",
+      "breaks": "noCycleAndConsistent"
+    }
+  ],
+  "formal/herdr-lifetime.tla.ts": [
+    {
+      "name": "batch-reads-the-daemon-again",
+      "target": "apps/host/herdr-host/herdr-lifetime.ts",
+      "before": "      this.batch = sample.identity;\n",
+      "after": "",
+      "breaks": "noLifetimeViolation"
+    }
+  ],
+  "formal/pane-wait-list.tla.ts": [
+    {
+      "name": "attach-releases-a-proof-list",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "if (this.waiting === null || this.waiting.proof !== undefined) return;",
+      "after": "if (this.waiting === null) return;",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-late-attach-still-sends",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "this.host.now() - waiting.since > RESUME_INPUT_WAIT_MS",
+      "after": "false",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-given-up-attempt-still-sends",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "    if (notice.state === \"given-up\") { this.fail(); return; }\n",
+      "after": "",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "held-keys-turn-around",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "for (const typed of waiting.items) this.host.retain(",
+      "after": "for (const typed of [...waiting.items].reverse()) this.host.retain(",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "a-held-key-loses-its-pane",
+      "target": "apps/web/src/lib/paneWaitList.ts",
+      "before": "        this.host.retain(waiting.pane, typed, secret);\n      },",
+      "after": "        this.host.retain(\"\", typed, secret);\n      },",
+      "breaks": "nothingWrongWasSeen"
+    }
+  ],
+  "formal/card-waits.tla.ts": [
+    {
+      "name": "an-older-answer-told-late-forgets-the-newer",
+      "target": "apps/host/panes/card-waits.ts",
+      "before": "[...this.answeredAskings.get(paneId) ?? []].slice(1 - ANSWERS_KEPT)",
+      "after": "this.reading.has(paneId) ? this.answeredAskings.get(paneId) : undefined",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "the-same-words-keep-the-wait",
+      "target": "apps/host/panes/card-waits.ts",
+      "before": "wait.id === read.id && wait.asking === undefined",
+      "after": "wait.id === read.id",
+      "breaks": "anAnsweredCardKeepsNoOtherWait"
+    },
+    {
+      "name": "an-answer-beside-another-wait-is-lost",
+      "target": "apps/host/panes/card-waits.ts",
+      "before": "    else this.remember(paneId, asking, lifetime);\n",
+      "after": "    else if (wait === undefined) this.remember(paneId, asking, lifetime);\n",
+      "breaks": "nothingWrongWasSeen"
+    },
+    {
+      "name": "read-before-the-answer-ends-the-wait",
+      "target": "apps/host/panes/card-waits.ts",
+      "before": "(answeredAt !== undefined && readStarted > answeredAt)",
+      "after": "answeredAt !== undefined",
+      "breaks": "nothingWrongWasSeen"
+    }
+  ]
+}
