@@ -20,11 +20,13 @@ import {
   type OvisWebSocketLike,
 } from "../../packages/sdk/index.ts";
 import { DEFAULT_OVIS_URL, sdkHelp } from "./sdk-help.ts";
+import { exitAfterOutput } from "./cli-output.ts";
 import type { commandServer } from "./plugin-port.ts";
 import sdkGuide from "../../skills/ovis-workspace/references/sdk.md" with { type: "text" };
 import agentsGuide from "../../skills/ovis-workspace/references/agents.md" with { type: "text" };
 import machinesGuide from "../../skills/ovis-workspace/references/machines.md" with { type: "text" };
 import orchestrationGuide from "../../skills/ovis-workspace/references/orchestration.md" with { type: "text" };
+import worktreesGuide from "../../skills/ovis-workspace/references/worktrees.md" with { type: "text" };
 import browserGuide from "../../skills/ovis-workspace/references/browser.md" with { type: "text" };
 import recoveryGuide from "../../skills/ovis-workspace/references/recovery.md" with { type: "text" };
 
@@ -33,6 +35,7 @@ const guides = new Map([
   ["agents", agentsGuide],
   ["machines", machinesGuide],
   ["orchestration", orchestrationGuide],
+  ["worktrees", worktreesGuide],
   ["browser", browserGuide],
   ["recovery", recoveryGuide],
 ]);
@@ -773,7 +776,7 @@ function parseCallArgs(args: readonly string[]): ParsedCallCommand {
 function handleInspect(command: "list" | "describe", args: readonly string[], stdout: (text: string) => void): number {
   const list = command === "list";
   // Visit tokens in order so an earlier error wins over --help and vice versa.
-  const { values, tokens } = parseArgs({ args, strict: false, allowPositionals: true, tokens: true });
+  const { values, tokens } = parseArgs({ args, options: { url: { type: "string" } }, strict: false, allowPositionals: true, tokens: true });
   let toolName: string | undefined;
   for (const token of tokens) {
     const arg = args[token.index]!;
@@ -782,12 +785,19 @@ function handleInspect(command: "list" | "describe", args: readonly string[], st
       return 0;
     }
     if (token.kind === "option" && token.value === undefined && (token.name === "json" || (list && token.name === "read-only"))) continue;
+    // the --url of a call, so one set of flags serves every command: these answer from the command itself and ask no host
+    if (token.kind === "option" && token.name === "url" && arg.startsWith("--")) {
+      const inline = token.inlineValue === true ? token.value : undefined;
+      const { value } = readFlagValue(args, token.index, "--url", inline);
+      if (value.trim().length === 0) throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "--url must not be empty." });
+      continue;
+    }
     if (list || token.kind !== "positional" || arg.startsWith("-")) {
       throw new OvisError({
         kind: "usage",
         code: "unknown_option",
         message: `Unknown flag "${arg}" for ovis sdk ${command}.`,
-        hint: list ? "Supported flags: --read-only, --json." : "Supported flags: --json.",
+        hint: list ? "Supported flags: --read-only, --json, --url." : "Supported flags: --json, --url.",
       });
     }
     if (toolName !== undefined) {
@@ -909,5 +919,5 @@ export async function runSdkCommand(
 
 if (import.meta.main) {
   const code = await runSdkCommand(process.argv.slice(2));
-  if (code !== 0) process.exit(code);
+  if (code !== 0) await exitAfterOutput(code);
 }

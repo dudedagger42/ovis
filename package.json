@@ -1,7 +1,7 @@
 {
   "name": "ovis",
   "private": true,
-  "version": "0.5.18",
+  "version": "0.5.19",
   "type": "module",
   "description": "Ovis, the browser and phone client for herdr - live herdr workspaces, panes and agents in a web UI",
   "license": "MIT",
@@ -103,6 +103,9 @@
     "electron"
   ],
   "packageManager": "bun@1.5.0",
+  "engines": {
+    "bun": ">=1.4.0"
+  },
   "overrides": {
     "dompurify": "3.5.1",
     "katex": "0.19.1",
